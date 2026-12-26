@@ -25,6 +25,7 @@ import {
 } from './engine/TransitionController';
 import { Train3DEngine } from './engine/Train3DEngine';
 import { Car3BoilerPrototype } from './car3-1bit/Car3BoilerPrototype';
+import { LiveTitleScene } from './components/LiveTitleScene';
 
 const INITIAL_TELEMETRY: PlayerTelemetry = {
   x: -3.8,
@@ -46,7 +47,12 @@ const INITIAL_TELEMETRY: PlayerTelemetry = {
 };
 
 export function App() {
+  const [started, setStarted] = useState(false);
   const [mode, setMode] = useState<'car3_1bit' | 'consist_3d'>('consist_3d');
+
+  if (!started) {
+    return <LiveTitleScene onBegin={() => setStarted(true)} />;
+  }
 
   if (mode === 'car3_1bit') {
     return <Car3BoilerPrototype onSwitchTo3D={() => setMode('consist_3d')} />;
