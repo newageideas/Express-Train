@@ -63,6 +63,11 @@ export interface PlayerSurvivalStatus {
   isDowned: boolean;
 }
 
+export type VestibuleCutsceneId =
+  | 'car1_to_car2'
+  | 'car2_to_car3'
+  | 'car3_to_car4';
+
 export interface EngineCallbacks {
   onStateChange: (state: GameState) => void;
   onTelemetry: (telemetry: PlayerTelemetry) => void;
@@ -75,6 +80,8 @@ export interface EngineCallbacks {
   onOpenCabConsole?: () => void;
   onOpenNote?: (noteId: string) => void;
   onOpenTelephone?: (carId: StationCarId, ringing: boolean) => void;
+  onCar4DoorOpened?: () => void;
+  onVestibuleCutsceneStart?: (cutsceneId: VestibuleCutsceneId) => void;
   onCreatureUpdate?: (creature: CreatureState) => void;
   onPlayerStatusUpdate?: (status: PlayerSurvivalStatus) => void;
   onAudioCaption?: (caption: string) => void;
@@ -188,6 +195,16 @@ export class Train3DEngine {
     startX: 0,
     startZ: 0,
   };
+
+  // Vestibule Transition Cutscene & Background Car Preload State (Car 1 -> 2, one-time Car 2 -> 3)
+  private activeVestibuleCutscene: {
+    id: VestibuleCutsceneId;
+    fromCar: CarNodeId;
+    toCar: CarNodeId;
+  } | null = null;
+  private preloadedNextCar: BuiltCar3D | null = null;
+  private preloadNextCarTimer: number | null = null;
+  private wasMutedBeforeCutscene = false;
 
   // Loop & lifecycle
   private disposed = false;
@@ -990,12 +1007,263 @@ export class Train3DEngine {
     });
   }
 
+  /**
+   * Dedicated Car 4 door-open interaction handler invoked when the player opens or walks through
+   * Car 3's forward bulkhead into Car 4 (never invoked on the lateral station/outside branch).
+   */
+  public onCar4DoorOpened(): void {
+    if (
+      this.state.currentNodeId !== 'car_03' ||
+      this.activeVestibuleCutscene ||
+      this.transition.active
+    ) {
+      return;
+    }
+    // Never trigger on the lateral station platform exit branch
+    if (this.playerZ > 1.35) return;
+
+    const check = computeNodeUnlockScore(this.state, 'car_03');
+    if (!check.unlocked) {
+      this.dispatch({
+        type: 'SET_MESSAGE',
+        message: `Bulkhead locked — ${check.reason}.`,
+      });
+      return;
+    }
+
+    this.callbacks.onCar4DoorOpened?.();
+
+    // One-time run-scoped guard: play horror transition video strictly on first Car 3 -> Car 4 transit
+    if (
+      !this.state.flags.transitionPlayed_car3_to_car4 &&
+      this.callbacks.onVestibuleCutsceneStart
+    ) {
+      this.beginVestibuleVideoCutscene('car3_to_car4', 'car_03', 'car_04');
+      return;
+    }
+
+    // Subsequent backtracking/re-entries skip the video and use the normal clean transition
+    this.audio.setStationMode(false);
+    this.exterior.setStarboardOccluded(false);
+    this.triggerSeamlessTransition('car_03', 'car_04', false);
+  }
+
+  /**
+   * Strictly invoked from forward vestibule interaction handlers (Car 1 -> 2, first-time Car 2 -> 3, first-time Car 3 -> 4).
+   * Overrides the default door/bellows animation, keeps the current car mounted behind the opaque video mask,
+   * and initializes the destination car's 3D assets off-screen in the background while the video plays.
+   */
+  private beginVestibuleVideoCutscene(
+    id: VestibuleCutsceneId,
+    fromCar: CarNodeId,
+    toCar: CarNodeId,
+  ): void {
+    if (this.activeVestibuleCutscene || this.transition.active) return;
+
+    const check = computeNodeUnlockScore(this.state, fromCar);
+    if (!check.unlocked) {
+      this.dispatch({
+        type: 'SET_MESSAGE',
+        message: `Bulkhead locked — ${check.reason}.`,
+      });
+      return;
+    }
+
+    // Persist one-time run-scoped guard flags in the deterministic state machine
+    if (id === 'car2_to_car3') {
+      this.state = gameReducer(this.state, {
+        type: 'MARK_TRANSITION_PLAYED',
+        flagKey: 'transitionPlayed_car2_to_car3',
+      });
+      this.callbacks.onStateChange(this.state);
+    } else if (id === 'car3_to_car4') {
+      this.state = gameReducer(this.state, {
+        type: 'MARK_TRANSITION_PLAYED',
+        flagKey: 'transitionPlayed_car3_to_car4',
+      });
+      this.callbacks.onStateChange(this.state);
+    }
+
+    this.activeVestibuleCutscene = { id, fromCar, toCar };
+    this.keys.clear();
+    this.isDragging = false;
+    this.currentSpeed = 0;
+
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+
+    // Stop station/engine audio overlap while the horror transition video plays
+    this.audio.setStationMode(false);
+    this.exterior.setStarboardOccluded(false);
+    this.wasMutedBeforeCutscene = this.audio.getMuted();
+    if (!this.wasMutedBeforeCutscene) {
+      this.audio.setMuted(true);
+    }
+
+    // Mount the locked opaque fixed full-viewport video overlay immediately (current car stays mounted behind it)
+    this.callbacks.onVestibuleCutsceneStart?.(id);
+
+    // Yield one paint slice so the opaque overlay mounts & video begins cleanly, then initialize next car in background
+    if (this.preloadNextCarTimer !== null) {
+      window.clearTimeout(this.preloadNextCarTimer);
+    }
+    this.preloadNextCarTimer = window.setTimeout(() => {
+      this.preloadNextCarTimer = null;
+      this.preloadNextCarAssetsInBackground(toCar);
+    }, 60);
+  }
+
+  /** Builds and pre-warms destination car assets invisibly in the scene without unmounting the current car yet */
+  public preloadNextCarAssetsInBackground(targetCarId: CarNodeId): void {
+    if (
+      this.disposed ||
+      this.preloadedNextCar ||
+      !this.activeVestibuleCutscene ||
+      this.activeVestibuleCutscene.toCar !== targetCarId
+    ) {
+      return;
+    }
+
+    const maxAniso = this.isSoftwareGl
+      ? 1
+      : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const built = buildWideBodyCar3D(
+      targetCarId,
+      this.budget,
+      maxAniso,
+      this.state.inventory,
+    );
+    if (targetCarId === 'car_04') {
+      (['cabin_01', 'cabin_02', 'cabin_03', 'cabin_04'] as CabinId[]).forEach((cid) => {
+        const rig = built.cabinDoors[cid];
+        if (!rig) return;
+        const pos = this.state.car4.cabinDoors[cid] ? rig.openX : rig.closedX;
+        rig.currentX = pos;
+        rig.doorGroup.position.x = pos;
+      });
+    }
+    built.group.visible = false;
+    this.scene.add(built.group);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+    this.preloadedNextCar = built;
+  }
+
+  /**
+   * Strictly bound to the vestibule cutscene video's `ended` event.
+   * Unmounts the source car, mounts the background-initialized destination car, updates deterministic state,
+   * and renders the destination car synchronously BEFORE React removes the opaque video mask (hard cut).
+   */
+  public completeVestibuleCutsceneSwap(): void {
+    if (this.disposed || !this.activeVestibuleCutscene) return;
+
+    const { id, fromCar, toCar } = this.activeVestibuleCutscene;
+    if (this.preloadNextCarTimer !== null) {
+      window.clearTimeout(this.preloadNextCarTimer);
+      this.preloadNextCarTimer = null;
+    }
+
+    // Use the background-initialized destination car assets (or build immediately if video ended early)
+    let nextCar = this.preloadedNextCar;
+    this.preloadedNextCar = null;
+    if (!nextCar || nextCar.carId !== toCar) {
+      if (nextCar) {
+        this.scene.remove(nextCar.group);
+        nextCar.dispose();
+      }
+      const maxAniso = this.isSoftwareGl
+        ? 1
+        : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      nextCar = buildWideBodyCar3D(
+        toCar,
+        this.budget,
+        maxAniso,
+        this.state.inventory,
+      );
+      this.scene.add(nextCar.group);
+    }
+
+    // Unmount source car (Car 1, Car 2, or Car 3) strictly on video end
+    if (this.builtCar) {
+      this.scene.remove(this.builtCar.group);
+      this.builtCar.dispose();
+    }
+
+    // Advance deterministic game state to destination car & unlock coupling for Creature AI
+    this.state = gameReducer(this.state, {
+      type: 'COMPLETE_TRANSITION',
+      targetNodeId: toCar,
+    });
+    if (id === 'car2_to_car3') {
+      this.state = gameReducer(this.state, {
+        type: 'MARK_TRANSITION_PLAYED',
+        flagKey: 'transitionPlayed_car2_to_car3',
+      });
+    } else if (id === 'car3_to_car4') {
+      this.state = gameReducer(this.state, {
+        type: 'MARK_TRANSITION_PLAYED',
+        flagKey: 'transitionPlayed_car3_to_car4',
+      });
+    }
+    this.unlockedCouplingsCache[`${fromCar}->${toCar}`] = true;
+    this.unlockedCouplingsCache[`${toCar}->${fromCar}`] = true;
+
+    // Cleanly close additive station platform branch if departing Car 2 or Car 3
+    this.stationLayer.group.visible = false;
+    this.stationDoorSlide = 0;
+
+    // Mount destination car and position player inside rear entry vestibule facing forward (Car 4 corridor sits at z = 1.15)
+    nextCar.group.visible = true;
+    const nextChassis = getCarChassis(toCar);
+    const spawnX = -(nextChassis.halfLength - 1.55);
+    const spawnZ = toCar === 'car_04' ? 1.15 : 0.0;
+    this.activateBuiltCar(toCar, nextCar, spawnX, spawnZ, -Math.PI / 2);
+
+    this.audio.setStationMode(false);
+    this.exterior.setStarboardOccluded(false);
+    this.audio.setSteamValveLevel(
+      this.state.car3.valvesBledCount,
+      toCar === 'car_03',
+    );
+    if (!this.wasMutedBeforeCutscene) {
+      this.audio.setMuted(false);
+    }
+    this.activeVestibuleCutscene = null;
+
+    // Render destination car synchronously into the WebGL backbuffer before React removes the opaque mask
+    this.camera.position.set(this.playerX, this.cameraHeight, this.playerZ);
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    this.renderer.render(this.scene, this.camera);
+
+    this.callbacks.onStateChange(this.state);
+    this.emitTelemetry();
+  }
+
   private loadCarGeometry(
     carId: CarNodeId,
     spawnX: number,
     spawnZ: number,
     spawnYaw: number,
   ): BuiltCar3D {
+    if (this.preloadNextCarTimer !== null) {
+      window.clearTimeout(this.preloadNextCarTimer);
+      this.preloadNextCarTimer = null;
+    }
+    if (this.preloadedNextCar) {
+      this.scene.remove(this.preloadedNextCar.group);
+      this.preloadedNextCar.dispose();
+      this.preloadedNextCar = null;
+    }
+    if (this.activeVestibuleCutscene) {
+      this.activeVestibuleCutscene = null;
+      if (!this.wasMutedBeforeCutscene) {
+        this.audio.setMuted(false);
+      }
+    }
+
     if (this.builtCar) {
       this.scene.remove(this.builtCar.group);
       this.builtCar.dispose();
@@ -1012,6 +1280,16 @@ export class Train3DEngine {
     );
     this.scene.add(built.group);
 
+    return this.activateBuiltCar(carId, built, spawnX, spawnZ, spawnYaw);
+  }
+
+  private activateBuiltCar(
+    carId: CarNodeId,
+    built: BuiltCar3D,
+    spawnX: number,
+    spawnZ: number,
+    spawnYaw: number,
+  ): BuiltCar3D {
     this.playerX = spawnX;
     this.playerZ = spawnZ;
     this.yaw = spawnYaw;
@@ -1230,6 +1508,30 @@ export class Train3DEngine {
         this.callbacks.onOpenCabConsole?.();
         return;
       }
+      // Strictly bind Car 1 -> Car 2 vestibule interaction to video cutscene playback, overriding default door animations
+      if (
+        spec.id === 'car_01' &&
+        spec.nextNodeId === 'car_02' &&
+        this.callbacks.onVestibuleCutsceneStart
+      ) {
+        this.beginVestibuleVideoCutscene('car1_to_car2', 'car_01', 'car_02');
+        return;
+      }
+      // Strictly bind initial Car 2 -> Car 3 forward vestibule transition to one-time horror video (guarded by transitionPlayed_car2_to_car3)
+      if (
+        spec.id === 'car_02' &&
+        spec.nextNodeId === 'car_03' &&
+        !this.state.flags.transitionPlayed_car2_to_car3 &&
+        this.callbacks.onVestibuleCutsceneStart
+      ) {
+        this.beginVestibuleVideoCutscene('car2_to_car3', 'car_02', 'car_03');
+        return;
+      }
+      // Route Car 3 -> Car 4 forward door interaction strictly through onCar4DoorOpened (one-time guarded by transitionPlayed_car3_to_car4)
+      if (spec.id === 'car_03' && spec.nextNodeId === 'car_04') {
+        this.onCar4DoorOpened();
+        return;
+      }
       this.triggerSeamlessTransition(spec.id, spec.nextNodeId, false);
       return;
     }
@@ -1361,6 +1663,7 @@ export class Train3DEngine {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.activeVestibuleCutscene) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       this.lastHoverNdc.set(
@@ -1401,6 +1704,7 @@ export class Train3DEngine {
       !wasClick ||
       this.state.paused ||
       this.transition.active ||
+      this.activeVestibuleCutscene ||
       this.state.activeDecisionId
     ) {
       return;
@@ -1421,7 +1725,7 @@ export class Train3DEngine {
   };
 
   private onDoubleClick = (e: MouseEvent): void => {
-    if (this.state.paused || this.transition.active) return;
+    if (this.state.paused || this.transition.active || this.activeVestibuleCutscene) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndcX = this.isPointerLocked
       ? 0
@@ -1442,6 +1746,7 @@ export class Train3DEngine {
   private onKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (this.activeVestibuleCutscene) return;
 
     const code = e.code;
     this.keys.add(code);
@@ -1482,6 +1787,7 @@ export class Train3DEngine {
   // DETERMINISTIC FIXED-TIMESTEP SIMULATION STEP (dt = 1/60s)
   // ===========================================================================
   private stepFixed(dt: number): void {
+    if (this.activeVestibuleCutscene) return;
     this.simTime += dt;
 
     // Step Layer 5 Car 5 Engine Cab physics, spring-damped needles & guarded one-shot Car 3 transition
@@ -1632,17 +1938,16 @@ export class Train3DEngine {
       this.dispatch({ type: 'TRIGGER_CAR3_STATION_STOP' });
     }
 
-    // Walking straight ahead into the forward bulkhead in Car 3 continues seamlessly into Car 4!
+    // Walking straight ahead into the forward bulkhead in Car 3 opens Car 4's door (lateral station branch stays unaffected!)
     if (
       this.state.currentNodeId === 'car_03' &&
       !this.transition.active &&
+      !this.activeVestibuleCutscene &&
       this.playerX >= chassis.halfLength - 0.52 &&
       Math.abs(this.playerZ) <= 0.95 &&
       computeNodeUnlockScore(this.state, 'car_03').unlocked
     ) {
-      this.audio.setStationMode(false);
-      this.exterior.setStarboardOccluded(false);
-      this.triggerSeamlessTransition('car_03', 'car_04', false);
+      this.onCar4DoorOpened();
     }
 
     // Lock optical-flow exterior UV parallax 1:1 with player movement along X (zero train mesh translation!)
@@ -2792,6 +3097,16 @@ export class Train3DEngine {
     this.creatureVisual.dispose();
     this.scene.remove(this.flashlight);
     this.scene.remove(this.flashlightTarget);
+
+    if (this.preloadNextCarTimer !== null) {
+      window.clearTimeout(this.preloadNextCarTimer);
+      this.preloadNextCarTimer = null;
+    }
+    if (this.preloadedNextCar) {
+      this.scene.remove(this.preloadedNextCar.group);
+      this.preloadedNextCar.dispose();
+      this.preloadedNextCar = null;
+    }
 
     this.audio.dispose();
     this.builtCar.dispose();

@@ -308,6 +308,10 @@ export type GameAction =
   | { type: 'RECORD_STATION_EXIT_STEP' }
   | { type: 'COMPLETE_UNKNOWN_CALLER'; carId?: StationCarId }
   | { type: 'SET_AJAR_CABIN_DOOR'; cabinId: CabinId | null }
+  | {
+      type: 'MARK_TRANSITION_PLAYED';
+      flagKey: 'transitionPlayed_car2_to_car3' | 'transitionPlayed_car3_to_car4';
+    }
   | { type: 'SET_MESSAGE'; message: string };
 
 export const BASE_CHASSIS: WideBodyChassisSpec = {
@@ -1399,7 +1403,10 @@ export function createInitialGameState(
     tick: 0,
     paused: false,
     currentNodeId: initialCar,
-    flags: {},
+    flags: {
+      transitionPlayed_car2_to_car3: false,
+      transitionPlayed_car3_to_car4: false,
+    },
     inventory: [],
     affinity: {
       rational: 0,
@@ -1841,6 +1848,16 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           phase: 'closed',
         },
         lastEventMessage: `Entered Car 0${spec.index}: ${spec.name} (${spec.widthM.toFixed(1)}m wide · ${spec.biomeLabel}).`,
+      };
+    }
+
+    case 'MARK_TRANSITION_PLAYED': {
+      return {
+        ...state,
+        flags: {
+          ...state.flags,
+          [action.flagKey]: true,
+        },
       };
     }
 

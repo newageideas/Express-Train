@@ -59,8 +59,15 @@ import {
 import {
   Train3DEngine,
   type PlayerSurvivalStatus,
+  type VestibuleCutsceneId,
 } from './engine/Train3DEngine';
 import { Car3BoilerPrototype } from './car3-1bit/Car3BoilerPrototype';
+
+const VESTIBULE_CUTSCENE_SRC: Record<VestibuleCutsceneId, string> = {
+  car1_to_car2: '/assets/aistudio/gemini_generated_video_b2c649f5_7ab802e6.mp4',
+  car2_to_car3: '/assets/aistudio/gemini_generated_video_1132d726_1f56c837.mp4',
+  car3_to_car4: '/assets/aistudio/gemini_generated_video_c3d8b2cd_8783f79a.mp4',
+};
 
 const INITIAL_TELEMETRY: PlayerTelemetry = {
   x: -11.0,
@@ -407,10 +414,66 @@ function Train3DConsistView({
     carId: StationCarId;
     ringing: boolean;
   }>({ open: false, carId: 'car_03', ringing: false });
+  const [activeVestibuleCutscene, setActiveVestibuleCutscene] =
+    useState<VestibuleCutsceneId | null>(null);
+  const [cutsceneNeedsManualPlay, setCutsceneNeedsManualPlay] = useState(false);
+  const activeVestibuleCutsceneRef = useRef<VestibuleCutsceneId | null>(null);
+  const vestibuleVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const devModeDefault =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('dev') === '1';
+
+  const stopVestibuleVideoAudio = () => {
+    const vid = vestibuleVideoRef.current;
+    if (!vid) return;
+    vid.pause();
+    vid.muted = true;
+    vid.volume = 0;
+  };
+
+  const handleVestibuleCutsceneEnded = () => {
+    if (!activeVestibuleCutsceneRef.current) return;
+    activeVestibuleCutsceneRef.current = null;
+    // Immediately stop/mute any overlapping transition video audio so the hard cut stays intact
+    stopVestibuleVideoAudio();
+    // Strictly execute scene swap (unmount previous car, mount preloaded next car) on video ended
+    engineRef.current?.completeVestibuleCutsceneSwap();
+    setActiveVestibuleCutscene(null);
+    setCutsceneNeedsManualPlay(false);
+  };
+
+  useEffect(() => {
+    if (!activeVestibuleCutscene) return;
+    const vid = vestibuleVideoRef.current;
+    if (!vid) return;
+
+    let cancelled = false;
+    const startPlayback = async () => {
+      try {
+        vid.currentTime = 0;
+        vid.volume = 1;
+        vid.muted = false;
+        await vid.play();
+      } catch {
+        if (cancelled) return;
+        try {
+          vid.muted = true;
+          await vid.play();
+        } catch {
+          if (!cancelled) setCutsceneNeedsManualPlay(true);
+        }
+      }
+    };
+    void startPlayback();
+
+    return () => {
+      cancelled = true;
+      vid.pause();
+      vid.muted = true;
+      vid.volume = 0;
+    };
+  }, [activeVestibuleCutscene]);
 
   useEffect(() => {
     prefsRef.current = preferences;
@@ -486,6 +549,14 @@ function Train3DConsistView({
         onOpenTelephone: (carId, ringing) => {
           setTelephoneModal({ open: true, carId, ringing });
         },
+        onVestibuleCutsceneStart: (cutsceneId) => {
+          setSettingsOpen(false);
+          setJournalOpen(false);
+          setActiveNoteId(null);
+          setCutsceneNeedsManualPlay(false);
+          activeVestibuleCutsceneRef.current = cutsceneId;
+          setActiveVestibuleCutscene(cutsceneId);
+        },
       },
       'car_01',
     );
@@ -511,6 +582,7 @@ function Train3DConsistView({
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (activeVestibuleCutsceneRef.current) return;
 
       if (e.code === 'KeyJ') {
         setJournalOpen((prev) => !prev);
@@ -1065,6 +1137,48 @@ function Train3DConsistView({
         }
         onReset={handleRestartJourney}
       />
+
+      {/* Locked Opaque Fixed 16:9 Full-Viewport Vestibule Transition Overlay (next car initializes in background; hard-cut swap strictly on video ended) */}
+      {activeVestibuleCutscene && (
+        <div
+          className="fixed inset-0 z-[100] flex h-screen w-screen items-center justify-center overflow-hidden bg-black"
+          aria-label={
+            activeVestibuleCutscene === 'car3_to_car4'
+              ? 'Car 3 to Car 4 Transition Sequence'
+              : activeVestibuleCutscene === 'car2_to_car3'
+                ? 'Car 2 to Car 3 Transition Sequence'
+                : 'Car 1 to Car 2 Transition Sequence'
+          }
+        >
+          <video
+            key={activeVestibuleCutscene}
+            ref={vestibuleVideoRef}
+            src={VESTIBULE_CUTSCENE_SRC[activeVestibuleCutscene]}
+            autoPlay
+            playsInline
+            preload="auto"
+            onEnded={handleVestibuleCutsceneEnded}
+            onError={handleVestibuleCutsceneEnded}
+            className="block aspect-video h-full w-full bg-black object-cover"
+          />
+          {cutsceneNeedsManualPlay && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black">
+              <button
+                type="button"
+                onClick={() => {
+                  const vid = vestibuleVideoRef.current;
+                  if (!vid) return;
+                  setCutsceneNeedsManualPlay(false);
+                  void vid.play().catch(() => handleVestibuleCutsceneEnded());
+                }}
+                className="border border-amber-300/80 bg-[#140e08] px-7 py-3 font-mono text-xs uppercase tracking-[0.22em] text-amber-100 hover:bg-[#24190e] cursor-pointer whitespace-nowrap"
+              >
+                Continue
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </main>
   );
 }
