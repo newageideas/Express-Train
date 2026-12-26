@@ -29,6 +29,14 @@ export class TrainAudioEngine {
   private trainHalted = false;
   private stepCount = 0;
 
+  // Car 2 Interactive Gramophone (Mozart-Style D-Minor Classical Horror Instrumental — no lyrics)
+  private gramophonePlaying = false;
+  private gramophoneGain: GainNode | null = null;
+  private gramophoneFilter: BiquadFilterNode | null = null;
+  private gramophoneCrackleSrc: AudioBufferSourceNode | null = null;
+  private gramophoneTimer: number | null = null;
+  private gramophoneStep = 0;
+
   public start(): void {
     if (this.isStarted) {
       if (this.ctx && this.ctx.state === 'suspended') {
@@ -1146,6 +1154,285 @@ export class TrainAudioEngine {
     this.triggerRailHit(now + 1.04, 0.26, 2200);
   }
 
+  // =========================================================================
+  // CAR 2 INTERACTIVE GRAMOPHONE: MOZART-STYLE HORROR INSTRUMENTAL (NO LYRICS)
+  // =========================================================================
+  public isCar2GramophonePlaying(): boolean {
+    return this.gramophonePlaying;
+  }
+
+  public toggleCar2Gramophone(): boolean {
+    if (this.gramophonePlaying) {
+      this.stopCar2Gramophone(true);
+      return false;
+    }
+    this.startCar2Gramophone();
+    return true;
+  }
+
+  public startCar2Gramophone(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain) return;
+    if (this.gramophonePlaying) return;
+
+    this.gramophonePlaying = true;
+    this.gramophoneStep = 0;
+    const now = this.ctx.currentTime;
+
+    // Antique brass-horn acoustic bandpass & warm resonance
+    this.gramophoneFilter = this.ctx.createBiquadFilter();
+    this.gramophoneFilter.type = 'bandpass';
+    this.gramophoneFilter.frequency.setValueAtTime(1180, now);
+    this.gramophoneFilter.Q.setValueAtTime(0.72, now);
+
+    this.gramophoneGain = this.ctx.createGain();
+    this.gramophoneGain.gain.setValueAtTime(0.0001, now);
+    this.gramophoneGain.gain.linearRampToValueAtTime(0.42, now + 0.35);
+
+    this.gramophoneFilter.connect(this.gramophoneGain);
+    this.gramophoneGain.connect(this.masterGain);
+
+    // Subtle needle-drop click on start
+    this.triggerRailHit(now + 0.01, 0.14, 1850);
+
+    // Soft vintage shellac vinyl hiss bed
+    if (this.noiseBuffer) {
+      const crackle = this.ctx.createBufferSource();
+      crackle.buffer = this.noiseBuffer;
+      crackle.loop = true;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2800, now);
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.018, now);
+      crackle.connect(hp);
+      hp.connect(cg);
+      cg.connect(this.gramophoneFilter);
+      crackle.start(now);
+      this.gramophoneCrackleSrc = crackle;
+    }
+
+    // 32-step Mozart D-minor Requiem / Fantasia chamber motif (100% instrumental)
+    // Progression across 8 four-step bars: Dm -> A7/C# -> Dm/C -> G/B -> Bb -> Gm -> A7sus4 -> A7
+    const bassHz = [
+      146.83, 138.59, 130.81, 123.47, 116.54, 98.0, 110.0, 110.0,
+    ];
+    const albertiChords: [number, number, number, number][] = [
+      [293.66, 349.23, 440.0, 349.23], // Dm: D4 F4 A4 F4
+      [277.18, 329.63, 440.0, 329.63], // A7/C#: C#4 E4 A4 E4
+      [261.63, 349.23, 440.0, 349.23], // Dm/C: C4 F4 A4 F4
+      [246.94, 293.66, 392.0, 293.66], // G/B: B3 D4 G4 D4
+      [233.08, 293.66, 349.23, 293.66], // Bb: Bb3 D4 F4 D4
+      [196.0, 233.08, 293.66, 233.08], // Gm: G3 Bb3 D4 Bb3
+      [220.0, 293.66, 329.63, 293.66], // A7sus4: A3 D4 E4 D4
+      [220.0, 277.18, 329.63, 440.0], // A7: A3 C#4 E4 A4
+    ];
+    // Weeping classical minor violin/celesta lead (0 = rest/sustain)
+    const melodyHz: number[] = [
+      587.33, 0, 698.46, 659.25, // D5 . F5 E5
+      554.37, 0, 659.25, 587.33, // C#5 . E5 D5
+      698.46, 659.25, 587.33, 523.25, // F5 E5 D5 C5
+      493.88, 0, 587.33, 0, // B4 . D5 .
+      466.16, 523.25, 587.33, 698.46, // Bb4 C5 D5 F5
+      783.99, 698.46, 659.25, 587.33, // G5 F5 E5 D5
+      659.25, 0, 587.33, 554.37, // E5 . D5 C#5
+      440.0, 554.37, 659.25, 0, // A4 C#5 E5 .
+    ];
+
+    const scheduleStep = () => {
+      if (!this.gramophonePlaying || !this.ctx || !this.gramophoneFilter) return;
+      if (this.ctx.state !== 'running') {
+        this.gramophoneTimer = window.setTimeout(scheduleStep, 300);
+        return;
+      }
+
+      const step = this.gramophoneStep % 32;
+      const bar = Math.floor(step / 4);
+      const beat = step % 4;
+      const t = this.ctx.currentTime + 0.02;
+      // Subtle vintage turntable pitch wow (±0.35%) for eerie haunted realism
+      const wow = 1 + Math.sin(this.gramophoneStep * 0.27) * 0.0035;
+
+      // 1. Harpsichord / Antique Fortepiano Alberti Accompaniment
+      const harpFreq = albertiChords[bar][beat] * wow;
+      this.playGramophonePluck(t, harpFreq, 0.095, 0.34);
+
+      // 2. Chamber Cello Bass on downbeat of each bar
+      if (beat === 0) {
+        this.playGramophoneCello(t, bassHz[bar] * wow, 0.14, 1.15);
+      }
+
+      // 3. Weeping Classical Violin / Music-Box Lead
+      const lead = melodyHz[step];
+      if (lead > 0) {
+        const dur = melodyHz[(step + 1) % 32] === 0 ? 0.62 : 0.31;
+        this.playGramophoneViolin(t, lead * wow, 0.11, dur);
+        // Ghostly subtle detuned octave-up celesta shimmer on bar peaks
+        if (beat === 0 || (bar === 5 && beat === 0)) {
+          this.playGramophonePluck(t + 0.01, lead * 2.0 * wow * 0.997, 0.028, 0.55);
+        }
+      }
+
+      this.gramophoneStep += 1;
+      // Classical rubato pacing (~295ms per eighth note, slight ritardando at cadence)
+      const stepMs = bar === 7 && beat === 3 ? 390 : 295;
+      this.gramophoneTimer = window.setTimeout(scheduleStep, stepMs);
+    };
+
+    this.gramophoneTimer = window.setTimeout(scheduleStep, 140);
+  }
+
+  private playGramophonePluck(
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+  ): void {
+    if (!this.ctx || !this.gramophoneFilter) return;
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    oscA.type = 'triangle';
+    oscB.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(freq, time);
+    oscB.frequency.setValueAtTime(freq * 2.0, time);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400, time);
+    lp.frequency.exponentialRampToValueAtTime(680, time + dur);
+
+    const gA = this.ctx.createGain();
+    gA.gain.setValueAtTime(0.0001, time);
+    gA.gain.linearRampToValueAtTime(amp, time + 0.008);
+    gA.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+    const gB = this.ctx.createGain();
+    gB.gain.setValueAtTime(0.0001, time);
+    gB.gain.linearRampToValueAtTime(amp * 0.26, time + 0.006);
+    gB.gain.exponentialRampToValueAtTime(0.0001, time + dur * 0.65);
+
+    oscA.connect(gA);
+    oscB.connect(gB);
+    gA.connect(lp);
+    gB.connect(lp);
+    lp.connect(this.gramophoneFilter);
+
+    oscA.start(time);
+    oscB.start(time);
+    oscA.stop(time + dur + 0.04);
+    oscB.stop(time + dur + 0.04);
+  }
+
+  private playGramophoneCello(
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+  ): void {
+    if (!this.ctx || !this.gramophoneFilter) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, time);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, time);
+    lp.Q.setValueAtTime(1.2, time);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(amp, time + 0.09);
+    g.gain.setValueAtTime(amp * 0.85, time + dur * 0.72);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.gramophoneFilter);
+    osc.start(time);
+    osc.stop(time + dur + 0.05);
+  }
+
+  private playGramophoneViolin(
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+  ): void {
+    if (!this.ctx || !this.gramophoneFilter) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, time);
+
+    // Expressive classical vibrato LFO
+    const vib = this.ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.setValueAtTime(5.6, time);
+    const vibDepth = this.ctx.createGain();
+    vibDepth.gain.setValueAtTime(freq * 0.0085, time);
+    vib.connect(vibDepth);
+    vibDepth.connect(osc.frequency);
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(Math.min(2600, freq * 1.65), time);
+    bp.Q.setValueAtTime(1.6, time);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.linearRampToValueAtTime(amp, time + 0.065);
+    g.gain.setValueAtTime(amp * 0.86, time + dur * 0.68);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.gramophoneFilter);
+    osc.start(time);
+    vib.start(time);
+    osc.stop(time + dur + 0.05);
+    vib.stop(time + dur + 0.05);
+  }
+
+  public stopCar2Gramophone(withNeedleClick = false): void {
+    if (!this.gramophonePlaying && !this.gramophoneGain) return;
+    this.gramophonePlaying = false;
+    if (this.gramophoneTimer !== null) {
+      clearTimeout(this.gramophoneTimer);
+      this.gramophoneTimer = null;
+    }
+    if (this.ctx && this.gramophoneGain) {
+      const now = this.ctx.currentTime;
+      if (withNeedleClick) {
+        this.triggerRailHit(now + 0.005, 0.12, 1620);
+      }
+      const g = this.gramophoneGain;
+      const crackle = this.gramophoneCrackleSrc;
+      const filt = this.gramophoneFilter;
+      this.gramophoneGain = null;
+      this.gramophoneCrackleSrc = null;
+      this.gramophoneFilter = null;
+      try {
+        g.gain.cancelScheduledValues(now);
+        g.gain.setTargetAtTime(0.0001, now, 0.06);
+      } catch {
+        // Ignore already-closed context
+      }
+      window.setTimeout(() => {
+        try {
+          crackle?.stop();
+          crackle?.disconnect();
+          filt?.disconnect();
+          g.disconnect();
+        } catch {
+          // Ignore cleanup race
+        }
+      }, 260);
+    } else {
+      this.gramophoneCrackleSrc = null;
+      this.gramophoneFilter = null;
+      this.gramophoneGain = null;
+    }
+  }
+
   public setEntityProximity(value: number): void {
     this.entityProximity = Math.max(0, Math.min(1, value));
     this.applyAcousticEnvelope();
@@ -1167,6 +1454,7 @@ export class TrainAudioEngine {
   }
 
   public dispose(): void {
+    this.stopCar2Gramophone(false);
     if (this.clackTimer !== null) {
       clearTimeout(this.clackTimer);
       this.clackTimer = null;

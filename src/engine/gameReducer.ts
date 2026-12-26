@@ -194,7 +194,8 @@ export interface CarHotspotDef {
     | 'station_payphone'
     | 'station_return'
     | 'station_sprint_shoes'
-    | 'station_journal';
+    | 'station_journal'
+    | 'gramophone_player';
   itemId?: string;
   valveId?: ValveId;
   decisionId?: string;
@@ -429,14 +430,14 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
   oil_lamp_c2: {
     id: 'oil_lamp_c2',
     carId: 'car_02',
-    label: 'Gimbal Brass Booth Lamp',
-    tag: 'item_tool',
+    label: 'Car 2 Brass Master Key',
+    tag: 'item_key',
     weight: 25,
-    position: [-4.6, 0.98, 1.02],
+    position: [-4.6, 0.96, 0.91],
     worldFact:
-      'Storm-chimney kerosene table lamp resting on the round marble table inside the crimson starboard booth.',
+      'Machined antique brass master key resting above the starboard crimson velvet booth table, cut for the Car 2 forward bulkhead lock.',
     perceivedDistortion:
-      'The shadow cast by the lamp leans away from the vestibule door instead of away from the flame.',
+      'The teeth of the key feel ice-cold, vibrating faintly whenever the corner gramophone horn faces it.',
   },
   spirit_decanter_c2: {
     id: 'spirit_decanter_c2',
@@ -444,7 +445,7 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
     label: '1927 High-Proof Crystal Decanter',
     tag: 'item_tool',
     weight: 25,
-    position: [7.2, 1.18, -1.35],
+    position: [7.2, 1.05, -1.56],
     worldFact:
       '150-proof crystal spirit decanter behind the curved Art Deco corner bar; seven tally notches etched along the neck.',
     perceivedDistortion:
@@ -453,26 +454,26 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
   bar_ledger_c2: {
     id: 'bar_ledger_c2',
     carId: 'car_02',
-    label: 'Chilled Corner Bar Ledger',
+    label: 'Leather Journal — Intercepted Note',
     tag: 'item_intel',
     weight: 30,
-    position: [5.2, 1.18, -0.58],
+    position: [5.6, 1.10, -0.58],
     worldFact:
-      'Gilded bar ledger resting on the corner marble counter, documenting Car 2 bulkhead solenoid clearance and thermal lock threshold (0°C).',
+      'Light-brown leather-bound journal resting on the marble corner bar: "He doesn\'t make games for free. He\'s harvesting your attention. We are..."',
     perceivedDistortion:
-      'Frost crystals form across the ink lines faster than you can read the final column.',
+      'The ink stops mid-sentence, pressed so deeply into the page that the next three sheets carry the same scar.',
   },
   gramophone_note_c2: {
     id: 'gramophone_note_c2',
     carId: 'car_02',
-    label: 'Brass Gramophone Sleeve (Track 03)',
+    label: 'Leather Journal — Note 02 (Conductor)',
     tag: 'item_intel',
-    weight: 15,
-    position: [-1.4, 0.96, -1.06],
+    weight: 25,
+    position: [-1.36, 0.77, -0.76],
     worldFact:
-      'Optional discovery tucked under the Car 2 lounge table: Track 03 sleeve noting acoustic distraction resonance and Car 2 dial sequence clue [4-7-3].',
+      'Light-brown leather-bound conductor journal on the port lounge table: "If the lights flicker three times, not twice, but three times. It\'s close. It consumes electricity to hold its form."',
     perceivedDistortion:
-      'Even without a needle, the vinyl grooves faintly hum the rhythm of passing rail joints.',
+      'While you hold the journal open, the nearest brass sconce dips once—then pauses as if waiting to be counted.',
   },
   pressure_gauge_c3: {
     id: 'pressure_gauge_c3',
@@ -598,60 +599,60 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
   note_01_passenger: {
     id: 'note_01_passenger',
     carId: 'car_01',
-    label: 'Note 01 — Crumpled Seat Slip',
+    label: 'Leather Journal — Note 01 (Passenger)',
     tag: 'item_intel',
-    weight: 10,
+    weight: 25,
     position: [-4.4, 0.36, -1.05],
     worldFact:
-      'Handwritten passenger note found under a Car 1 velvet booth seat: "If anybody finds this — I left my flashlight. Use it to blind it."',
+      'Light-brown leather-bound passenger journal found under a Car 1 velvet booth seat: "If anybody finds this — I left my flashlight. Use it to blind it."',
     perceivedDistortion:
-      'The graphite pressed so hard into the stationery that the final word tore clean through the paper.',
+      'The graphite pressed so hard into the page that the final word tore clean through the paper.',
   },
   note_02_conductor: {
     id: 'note_02_conductor',
     carId: 'car_02',
-    label: 'Note 02 — Conductor Locker Memo',
+    label: 'Leather Journal — Note 02 (Conductor)',
     tag: 'item_intel',
-    weight: 10,
+    weight: 25,
     position: [-8.6, 1.25, -1.52],
     worldFact:
-      'Conductor memo taped inside the Car 2 staff locker: "If the lights flicker three times, not twice, but three times. It\'s close. It consumes electricity to hold its form."',
+      'Light-brown leather-bound conductor journal from Car 2: "If the lights flicker three times, not twice, but three times. It\'s close. It consumes electricity to hold its form."',
     perceivedDistortion:
-      'While you hold the paper, the nearest brass sconce dips once—then pauses as if waiting to be counted.',
+      'While you hold the journal, the nearest brass sconce dips once—then pauses as if waiting to be counted.',
   },
   note_03_maintenance: {
     id: 'note_03_maintenance',
     carId: 'car_03',
-    label: 'Note 03 — Breaker Panel Log',
+    label: 'Leather Journal — Note 03 (Maintenance)',
     tag: 'item_intel',
-    weight: 10,
+    weight: 25,
     position: [-8.35, 1.18, 1.48],
     worldFact:
-      'Maintenance worker report taped beside the Car 3 electrical panel: "The power problem isn\'t electrical. I disconnected the whole panel. The knocking continued. It\'s manipulating the molecules."',
+      'Light-brown leather-bound maintenance journal left beside the Car 3 electrical panel: "The power problem isn\'t electrical. I disconnected the whole panel. The knocking continued. It\'s manipulating the molecules."',
     perceivedDistortion:
-      'The steel conduit beside the page vibrates faintly at a frequency too steady to be the rails.',
+      'The steel conduit beside the journal vibrates faintly at a frequency too steady to be the rails.',
   },
   note_04_suitcase: {
     id: 'note_04_suitcase',
     carId: 'car_04',
-    label: 'Note 04 — Suitcase Slip',
+    label: 'Leather Journal — Note 04 (Suitcase)',
     tag: 'item_intel',
-    weight: 10,
+    weight: 25,
     position: [-5.6, 0.44, 1.15],
     worldFact:
-      'Torn railway slip folded inside an abandoned Car 4 leather suitcase: "Don\'t Exit the Second time?"',
+      'Light-brown leather-bound journal resting on an abandoned Car 4 suitcase: "Don\'t Exit the Second time?"',
     perceivedDistortion:
       'The question mark is traced over three times, as though the writer was no longer sure which exit came first.',
   },
   note_05_final: {
     id: 'note_05_final',
     carId: 'car_05',
-    label: 'Note 05 — Scratched Final Warning',
+    label: 'Leather Journal — Note 05 (Final Warning)',
     tag: 'item_intel',
-    weight: 10,
+    weight: 25,
     position: [8.4, 1.12, -1.35],
     worldFact:
-      'Note taped beside the Car 5 cab doorway covered in dozens of scratched tally lines: "I\'m adding another line, to remember the times. I\'ve tried to find a way back to society."',
+      'Light-brown leather-bound journal beside the Car 5 cab doorway covered in dozens of scratched tally lines: "I\'m adding another line, to remember the times. I\'ve tried to find a way back to society."',
     perceivedDistortion:
       'The newest tally mark along the bottom edge is still damp with black ink.',
   },
@@ -687,6 +688,24 @@ export const NOTE_CATALOG: Record<string, NoteEntryDef> = {
     carId: 'car_02',
     body: "If the lights flicker three times, not twice, but three times. It's close. It consumes electricity to hold its form.",
     annotation: '1 flicker = line instability · 2 flickers = approaching · 3 flickers = close & dangerous.',
+  },
+  gramophone_note_c2: {
+    id: 'gramophone_note_c2',
+    code: 'NOTE 02',
+    author: 'A conductor',
+    locationLabel: 'Car 02 · Port Lounge Marble Table',
+    carId: 'car_02',
+    body: "If the lights flicker three times, not twice, but three times. It's close. It consumes electricity to hold its form.",
+    annotation: '1 flicker = line instability · 2 flickers = approaching · 3 flickers = close & dangerous.',
+  },
+  bar_ledger_c2: {
+    id: 'bar_ledger_c2',
+    code: 'INTERCEPTED NOTE',
+    author: 'Unknown caller',
+    locationLabel: 'Car 02 · Curved Art Deco Corner Bar',
+    carId: 'car_02',
+    body: "He doesn't make games for free. He's harvesting your attention. We are...",
+    annotation: 'Counts toward unlocking the Car 03 forward bulkhead.',
   },
   note_03_maintenance: {
     id: 'note_03_maintenance',
@@ -1051,7 +1070,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
     ],
     hotspots: [
       { id: 'hs_c1_manifest', label: 'Inspect Missing Passenger Manifest (+20 intel)', actionHint: 'Click or press [E]', position: [-6.4, 0.88, 1.08], kind: 'item', itemId: 'passenger_manifest_c1' },
-      { id: 'hs_c1_note_01', label: 'Note 01 — Passenger Slip (Under Seat)', actionHint: 'Click or press [E] to Read', position: [-4.4, 0.36, -1.05], kind: 'item', itemId: 'note_01_passenger' },
+      { id: 'hs_c1_note_01', label: 'Leather Journal — Note 01 (+25 intel)', actionHint: 'Under Seat · Click or press [E] to Grab & Read', position: [-4.4, 0.36, -1.05], kind: 'item', itemId: 'note_01_passenger' },
       { id: 'hs_c1_flashlight', label: 'Pick up Flashlight', actionHint: 'Click or press [E]', position: [-2.26, 0.77, -0.89], kind: 'item', itemId: 'flashlight' },
       { id: 'hs_c1_master_key', label: 'Pick up Master Key', actionHint: 'Click or press [E]', position: [0.8, 0.96, 1.05], kind: 'item', itemId: 'master_key' },
       { id: 'hs_c1_conductor_id', label: 'Pick up ID Card', actionHint: 'Click or press [E]', position: [6.8, 1.08, -1.26], kind: 'item', itemId: 'conductor_id' },
@@ -1079,11 +1098,11 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c2_front_v', kind: 'vestibule', label: 'Front Marble Vestibule', xRange: [10.0, 12.5], zRange: [-1.85, 1.85] },
     ],
     hotspots: [
-      { id: 'hs_c2_note_02', label: 'Note 02 — Staff Locker Memo', actionHint: 'Staff Locker · Click or press [E] to Read', position: [-8.6, 1.25, -1.52], kind: 'item', itemId: 'note_02_conductor' },
-      { id: 'hs_c2_lamp', label: 'Gimbal Brass Booth Lamp (+25 tool)', actionHint: 'Round Booth Table · Double-click or [E]', position: [-4.6, 0.98, 1.02], kind: 'item', itemId: 'oil_lamp_c2' },
-      { id: 'hs_c2_gramophone', label: 'Brass Gramophone Sleeve (+15 intel · Optional)', actionHint: 'Lounge Table · Double-click or [E]', position: [-1.4, 0.96, -1.06], kind: 'item', itemId: 'gramophone_note_c2' },
-      { id: 'hs_c2_ledger', label: 'Chilled Corner Bar Ledger (+30 intel)', actionHint: 'Corner Bar Marble Counter · Double-click or [E]', position: [5.2, 1.18, -0.58], kind: 'item', itemId: 'bar_ledger_c2' },
-      { id: 'hs_c2_spirits', label: '1927 Crystal Decanter (+25 tool)', actionHint: 'Behind Corner Bar · Double-click or [E]', position: [7.2, 1.18, -1.35], kind: 'item', itemId: 'spirit_decanter_c2' },
+      { id: 'hs_c2_music_player', label: 'Brass Gramophone — Mozart Horror Instrumental', actionHint: 'Click or press [E] to Turn ON / OFF', position: [-8.8, 1.05, 1.43], kind: 'gramophone_player' },
+      { id: 'hs_c2_lamp', label: 'Pick up Car 2 Master Key (+25 key)', actionHint: 'Starboard Booth Table · Click or press [E]', position: [-4.6, 0.96, 0.91], kind: 'item', itemId: 'oil_lamp_c2' },
+      { id: 'hs_c2_gramophone', label: 'Leather Journal — Note 02 (+25 intel)', actionHint: 'Lounge Table · Click or press [E] to Grab & Read', position: [-1.36, 0.77, -0.76], kind: 'item', itemId: 'gramophone_note_c2' },
+      { id: 'hs_c2_ledger', label: 'Leather Journal — Intercepted Note (+30 intel)', actionHint: 'Corner Bar Counter · Click or press [E] to Grab & Read', position: [5.6, 1.10, -0.58], kind: 'item', itemId: 'bar_ledger_c2' },
+      { id: 'hs_c2_spirits', label: '1927 Crystal Decanter (+25 tool)', actionHint: 'Behind Corner Bar · Click or press [E]', position: [7.2, 1.05, -1.56], kind: 'item', itemId: 'spirit_decanter_c2' },
       { id: 'hs_c2_rear', label: 'Rear Bulkhead → Car 1 Pullman Saloon', actionHint: 'Double-click or press [E]', position: [-12.05, 1.35, 0.0], kind: 'door_rear' },
       { id: 'hs_c2_front', label: 'Front Bulkhead → Car 3 Boiler (Score ≥ 50)', actionHint: 'Double-click or press [E]', position: [12.05, 1.35, 0.0], kind: 'door_front' },
       { id: 'hs_c2_station_door', label: 'Operational Side Door · Ashen Junction Platform', actionHint: 'Double-click or press [E] to Cycle Pneumatic Door', position: [11.2, 1.35, 1.62], kind: 'station_door' },
@@ -1110,7 +1129,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c3_front_v', kind: 'vestibule', label: 'Front Vestibule', xRange: [10.0, 12.5], zRange: [-1.8, 1.8] },
     ],
     hotspots: [
-      { id: 'hs_c3_note_03', label: 'Note 03 — Electrical Panel Report', actionHint: 'Beside Panel · Click or press [E] to Read', position: [-8.35, 1.18, 1.48], kind: 'item', itemId: 'note_03_maintenance' },
+      { id: 'hs_c3_note_03', label: 'Leather Journal — Note 03 (+25 intel)', actionHint: 'Beside Panel · Click or press [E] to Grab & Read', position: [-8.35, 1.18, 1.48], kind: 'item', itemId: 'note_03_maintenance' },
       { id: 'hs_c3_breaker', label: 'Car 3 Electrical Breaker Panel', actionHint: 'Click or press [E] to Restore Door Power', position: [-8.35, 1.52, 1.62], kind: 'breaker_panel' },
       { id: 'hs_c3_chart', label: 'Boiler Pressure Chart (+25 intel)', actionHint: 'Double-click or press [E]', position: [-7.2, 1.15, -1.2], kind: 'item', itemId: 'pressure_gauge_c3' },
       { id: 'hs_c3_valve_rear', label: 'Steam Relief Valve 01 (Rear Manifold)', actionHint: 'Double-click or press [E] to Bleed', position: [-7.2, 1.35, 1.48], kind: 'valve', valveId: 'valve_rear' },
@@ -1146,7 +1165,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
     hotspots: [
       // Behind curved rear corner bar
       { id: 'hs_c4_bar_tool', label: 'Corner Bar Coupler Pin Wrench (+25 tool)', actionHint: 'Slip behind curved bar · Double-click or [E]', position: [-7.0, 1.0, -1.42], kind: 'item', itemId: 'bar_back_tool_c4' },
-      { id: 'hs_c4_note_04', label: 'Note 04 — Abandoned Suitcase Slip', actionHint: 'Inside Suitcase · Click or press [E] to Read', position: [-5.6, 0.44, 1.15], kind: 'item', itemId: 'note_04_suitcase' },
+      { id: 'hs_c4_note_04', label: 'Leather Journal — Note 04 (+25 intel)', actionHint: 'Suitcase · Click or press [E] to Grab & Read', position: [-5.6, 0.44, 1.15], kind: 'item', itemId: 'note_04_suitcase' },
       { id: 'hs_c4_timetable', label: 'Obscured Timetable Card ([__] – [__] – 24)', actionHint: 'Corridor Wall · Click or press [E] to Read', position: [6.2, 0.92, 1.48], kind: 'item', itemId: 'timetable_card_24' },
       // 4 Sliding Cabin Doors (along Z = +0.85 corridor wall)
       { id: 'hs_c4_door_1', label: 'Cabin 01 Sliding Door', actionHint: 'Double-click or [E] to Slide Door', position: [-2.35, 1.25, 0.92], kind: 'cabin_door', cabinId: 'cabin_01' },
@@ -1186,7 +1205,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
     ],
     hotspots: [
       { id: 'hs_c5_fuse', label: 'Locomotive Aux Breaker Fuse (+25 tool)', actionHint: 'Transit Bench · Double-click or [E]', position: [-2.0, 0.72, -1.16], kind: 'item', itemId: 'cab_breaker_c5' },
-      { id: 'hs_c5_note_05', label: 'Note 05 — Scratched Final Warning', actionHint: 'Near Final Door · Click or press [E] to Read', position: [8.4, 1.12, -1.35], kind: 'item', itemId: 'note_05_final' },
+      { id: 'hs_c5_note_05', label: 'Leather Journal — Note 05 (+25 intel)', actionHint: 'Near Final Door · Click or press [E] to Grab & Read', position: [8.4, 1.12, -1.35], kind: 'item', itemId: 'note_05_final' },
       { id: 'hs_c5_finale', label: 'Conductor Controls (Brake / Throttle)', actionHint: 'Double-click or press [E] to Engage Sequence', position: [11.1, 1.25, 0.0], kind: 'finale_console' },
       { id: 'hs_c5_rear', label: 'Rear Bulkhead → Car 4 (Sleeper Berths)', actionHint: 'Double-click or press [E]', position: [-12.05, 1.35, 0.0], kind: 'door_rear' },
     ],

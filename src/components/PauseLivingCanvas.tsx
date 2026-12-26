@@ -26,6 +26,7 @@ interface PauseLivingCanvasProps {
   imageUrl: string;
   stateRef: React.MutableRefObject<LivingPauseStateRef>;
   reduceMotion: boolean;
+  weatherMode: 'rain' | 'snow';
 }
 
 const VERT_SRC = `#version 300 es
@@ -57,6 +58,7 @@ uniform float uJinnHover;
 uniform float uLightning;
 uniform float uMoonChill;
 uniform float uSteamBurst;
+uniform float uWeatherSnow;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(234.34, 435.345));
@@ -194,7 +196,31 @@ void main() {
   float creatureShiftX = cos(t * 1.35) * 0.0015 * (1.0 + uCreatureFlare * 2.0);
   uv += vec2(creatureShiftX, creatureShiftY) * creatureZone * uMotion;
 
+  // =========================================================================
+  // 4.5. MOVING-TRAIN RAIL-JOINT SUSPENSION VIBRATION & CARRIAGE MOTION
+  // =========================================================================
+  float railClack = pow(max(0.0, sin(t * 7.6)), 6.0) + pow(max(0.0, sin(t * 7.6 + 1.18)), 6.0) * 0.72;
+  float trainBounceY = (sin(t * 5.2 + baseUv.x * 6.5) * 0.00055 + railClack * 0.00095) * trainMask * uMotion;
+  float trainRockX = cos(t * 2.8) * 0.0005 * trainMask * uMotion;
+  uv.y += trainBounceY;
+  uv.x += trainRockX;
+
   vec3 col = texture(uTex, clamp(uv, 0.001, 0.999)).rgb;
+
+  // Moving-train passing moonlit pine-canopy shadow bands sweeping swiftly across the train
+  float travelWave = baseUv.x * 15.5 - baseUv.y * 5.2 - t * 3.85;
+  float canopyLight =
+    0.52 +
+    0.30 * sin(travelWave) +
+    0.18 * sin(travelWave * 2.35 + 1.4);
+  float roofHullBand = smoothstep(0.31, 0.44, baseUv.y) * (1.0 - smoothstep(0.75, 0.87, baseUv.y));
+  col *= mix(1.0, 0.84 + canopyLight * 0.25, trainMask * roofHullBand * uMotion);
+
+  // Subtle rushing track ballast & wet-rail moonlight streaks gliding backward
+  float railRegion = smoothstep(0.49, 0.88, baseUv.y) * (1.0 - trainMask);
+  float trackStreak = smoothstep(0.58, 0.90, fbm(vec2(baseUv.x * 8.5 - t * 2.65, baseUv.y * 15.0 - t * 1.15)));
+  vec3 streakTint = mix(vec3(0.46, 0.58, 0.74), vec3(0.72, 0.84, 0.96), uWeatherSnow);
+  col += streakTint * trackStreak * railRegion * (0.085 + 0.03 * uWeatherSnow) * uMotion;
 
   // =========================================================================
   // 5. DYNAMIC TRAIN LIGHTS GOING ON & OFF (REAL INCANDESCENT ATTENUATION & SURGE)
@@ -331,21 +357,27 @@ void main() {
   float fogLowBand = smoothstep(0.58, 0.88, baseUv.y);
   float lowAlpha = smoothstep(0.34, 0.78, fogLow) * fogLowBand * 0.30;
 
-  // Rising steam plumes from Car 5 locomotive stack & Car 3 boiler exhaust
-  float steamA = fbm(vec2(baseUv.x * 11.0 - t * 0.35, baseUv.y * 12.0 + t * 0.52));
-  float steamMask5 = ellipseMask(baseUv, vec2(0.148, 0.268), vec2(0.068, 0.078), 0.65);
-  float steamMask3 = ellipseMask(baseUv, vec2(0.412, 0.342), vec2(0.048, 0.056), 0.65);
-  float steamAlpha = smoothstep(0.32, 0.76, steamA) * (steamMask5 * (0.28 + uSteamBurst * 0.45) + steamMask3 * 0.20);
+  // Rising & briskly trailing slipstream steam plumes from Car 5 locomotive stack & Car 3 boiler exhaust
+  float steamA = fbm(vec2(baseUv.x * 11.0 - t * 1.45, baseUv.y * 12.0 + t * 0.68));
+  float steamMask5 = ellipseMask(baseUv, vec2(0.156, 0.264), vec2(0.082, 0.076), 0.65);
+  float steamMask3 = ellipseMask(baseUv, vec2(0.420, 0.340), vec2(0.058, 0.056), 0.65);
+  float steamAlpha = smoothstep(0.30, 0.74, steamA) * (steamMask5 * (0.30 + uSteamBurst * 0.45) + steamMask3 * 0.22);
 
-  vec3 fogColor = mix(vec3(0.58, 0.68, 0.77), vec3(0.42, 0.64, 0.86), uMoonChill);
+  vec3 baseFogTint = mix(vec3(0.55, 0.66, 0.76), vec3(0.70, 0.80, 0.90), uWeatherSnow);
+  vec3 fogColor = mix(baseFogTint, vec3(0.42, 0.64, 0.86), uMoonChill);
   col = mix(col, fogColor, clamp(highAlpha + midAlpha + lowAlpha, 0.0, 0.52));
-  col = mix(col, vec3(0.76, 0.82, 0.87), clamp(steamAlpha, 0.0, 0.55));
+  col = mix(col, vec3(0.78, 0.84, 0.89), clamp(steamAlpha, 0.0, 0.56));
 
-  // Passing cloud shimmer + cold lunar wash + lightning squall when Full Moon is clicked
+  // Passing cloud shimmer + cold lunar wash + car-dependent snow/rain atmosphere
   float moonHalo = exp(-length((baseUv - vec2(0.344, 0.132)) * vec2(1.0, 0.5625)) * 7.5);
-  float cloudPass = 0.86 + 0.14 * fbm(vec2(baseUv.x * 5.0 - t * 0.06, baseUv.y * 5.0));
+  float cloudPass = 0.86 + 0.14 * fbm(vec2(baseUv.x * 5.0 - t * 0.12, baseUv.y * 5.0));
   col += vec3(0.58, 0.76, 0.94) * moonHalo * (0.10 * cloudPass + uMoonChill * 0.16 + uLightning * 0.55);
 
+  if (uWeatherSnow > 0.5) {
+    // Crisp silvery-blue winter frost moonlight grade
+    vec3 snowGrade = col * vec3(0.91, 0.97, 1.09) + vec3(0.010, 0.016, 0.026);
+    col = mix(col, snowGrade, 0.34);
+  }
   if (uMoonChill > 0.001) {
     vec3 coldGrade = col * vec3(0.84, 0.94, 1.12);
     col = mix(col, coldGrade, uMoonChill * 0.72);
@@ -385,11 +417,14 @@ export function PauseLivingCanvas({
   imageUrl,
   stateRef,
   reduceMotion,
+  weatherMode,
 }: PauseLivingCanvasProps) {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const reduceMotionRef = useRef(reduceMotion);
   reduceMotionRef.current = reduceMotion;
+  const weatherModeRef = useRef(weatherMode);
+  weatherModeRef.current = weatherMode;
 
   // WebGL2 Real-Time Living Scene Shader Pass
   useEffect(() => {
@@ -479,6 +514,7 @@ export function PauseLivingCanvas({
     const uLightning = gl.getUniformLocation(prog, 'uLightning');
     const uMoonChill = gl.getUniformLocation(prog, 'uMoonChill');
     const uSteamBurst = gl.getUniformLocation(prog, 'uSteamBurst');
+    const uWeatherSnow = gl.getUniformLocation(prog, 'uWeatherSnow');
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -524,6 +560,7 @@ export function PauseLivingCanvas({
         gl.uniform1f(uLightning, s.lightningFlash);
         gl.uniform1f(uMoonChill, s.moonChill);
         gl.uniform1f(uSteamBurst, s.steamBurst);
+        gl.uniform1f(uWeatherSnow, weatherModeRef.current === 'snow' ? 1.0 : 0.0);
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
@@ -609,6 +646,32 @@ export function PauseLivingCanvas({
       });
     }
 
+    interface PrecipParticle {
+      x: number;
+      y: number;
+      speed: number;
+      drift: number;
+      size: number;
+      alpha: number;
+      phase: number;
+      depth: number; // 0.35 (far) .. 1.0 (near)
+    }
+
+    const precip: PrecipParticle[] = [];
+    for (let i = 0; i < 96; i++) {
+      const depth = 0.35 + ((i * 19) % 100) / 150;
+      precip.push({
+        x: ((i * 97.3) % (W + 240)) - 120,
+        y: (i * 53.7) % H,
+        speed: 0.72 + ((i * 31) % 100) / 140,
+        drift: 0.65 + ((i * 43) % 100) / 160,
+        size: 1.2 + depth * 2.8,
+        alpha: 0.22 + depth * 0.44,
+        phase: i * 0.73,
+        depth,
+      });
+    }
+
     let rafId = 0;
     let lastTs = performance.now();
 
@@ -619,16 +682,20 @@ export function PauseLivingCanvas({
 
       const s = stateRef.current;
       const windMult = 1.0 + s.moonChill * 0.65 + s.lightningFlash * 1.2;
+      const isSnow = weatherModeRef.current === 'snow';
 
       for (let i = 0; i < motes.length; i++) {
         const m = motes[i];
         m.phase += dt * 1.2;
 
         if (m.kind === 'wisp') {
-          const boost = 1.0 + s.jinnHover * 0.8 + (s.jinnPulseTime >= 0 && s.jinnPulseTime < 1.5 ? 1.5 : 0);
-          m.x += m.vx * dt * boost;
+          const boost =
+            1.0 +
+            s.jinnHover * 0.8 +
+            (s.jinnPulseTime >= 0 && s.jinnPulseTime < 1.5 ? 1.5 : 0);
+          m.x += m.vx * dt * boost * 1.25;
           m.y += (m.vy + Math.sin(m.phase * 1.7) * 9.0) * dt * boost;
-          if (m.x > W * 0.72 || m.y < H * 0.16 || m.y > H * 0.48) {
+          if (m.x > W * 0.74 || m.y < H * 0.16 || m.y > H * 0.48) {
             m.x = W * (0.455 + Math.random() * 0.045);
             m.y = H * (0.285 + Math.random() * 0.085);
           }
@@ -640,7 +707,8 @@ export function PauseLivingCanvas({
           ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
           ctx.fill();
         } else if (m.kind === 'ember') {
-          m.x += m.vx * dt * (1.0 + s.steamBurst * 1.1);
+          // Brisk trailing locomotive embers streaking past the cars
+          m.x += m.vx * dt * (2.2 + s.steamBurst * 1.4);
           m.y += (m.vy + Math.sin(m.phase * 2.1) * 5.0) * dt;
           if (m.x > W + 16) m.x = -12;
           if (m.y < -12) m.y = H * 0.75;
@@ -650,18 +718,75 @@ export function PauseLivingCanvas({
           ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          m.x += m.vx * dt * windMult;
+          // Brisker moving-train slipstream mist drifting backward across tracks
+          m.x += m.vx * dt * windMult * 1.85;
           m.y += (m.vy + Math.sin(m.phase * 0.8) * 3.0) * dt;
           if (m.x > W + m.r * 2) m.x = -m.r * 2;
           const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r);
           const col =
-            s.moonChill > 0.25 ? '148, 194, 232' : '182, 204, 220';
+            isSnow || s.moonChill > 0.25 ? '170, 208, 238' : '182, 204, 220';
           g.addColorStop(0, `rgba(${col}, ${m.alpha.toFixed(3)})`);
           g.addColorStop(1, `rgba(${col}, 0)`);
           ctx.fillStyle = g;
           ctx.beginPath();
           ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
           ctx.fill();
+        }
+      }
+
+      // Dynamic Car-Dependent Weather: Crisp Slanted Midnight Rain OR Drifting Winter Snowfall
+      if (isSnow) {
+        for (let i = 0; i < precip.length; i++) {
+          const p = precip[i];
+          p.phase += dt * (1.2 + p.depth * 1.1);
+          const vx = (58 + p.drift * 48) * p.depth * windMult + Math.sin(p.phase) * 26;
+          const vy = (46 + p.speed * 64) * p.depth;
+          p.x += vx * dt;
+          p.y += vy * dt;
+
+          if (p.y > H + 12) {
+            p.y = -12;
+            p.x = ((p.x + W * 0.37) % (W + 160)) - 80;
+          }
+          if (p.x > W + 40) p.x = -36;
+          if (p.x < -40) p.x = W + 36;
+
+          const flakeR = p.size * 1.05;
+          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, flakeR * 1.6);
+          grad.addColorStop(0, `rgba(232, 244, 255, ${(p.alpha * 0.95).toFixed(3)})`);
+          grad.addColorStop(0.55, `rgba(195, 222, 248, ${(p.alpha * 0.45).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(195, 222, 248, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, flakeR * 1.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.lineCap = 'round';
+        for (let i = 0; i < precip.length; i++) {
+          const p = precip[i];
+          const vy = (520 + p.speed * 340) * p.depth;
+          const vx = (150 + p.drift * 85) * p.depth * windMult;
+          p.x += vx * dt;
+          p.y += vy * dt;
+
+          if (p.y > H + 34) {
+            p.y = -32 - Math.random() * 40;
+            p.x = Math.random() * (W + 240) - 180;
+          }
+          if (p.x > W + 80) {
+            p.x = -60;
+          }
+
+          const len = (14 + p.depth * 20) * (1.0 + s.lightningFlash * 0.25);
+          const dx = (vx / vy) * len;
+          const a = Math.min(0.68, p.alpha * (0.62 + s.lightningFlash * 0.45));
+          ctx.strokeStyle = `rgba(192, 218, 242, ${a.toFixed(3)})`;
+          ctx.lineWidth = 0.75 + p.depth * 0.75;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - dx, p.y - len);
+          ctx.stroke();
         }
       }
 

@@ -30,6 +30,18 @@ const JINN_WHISPERS = [
   'Do not count the windows from outside.',
 ];
 
+// Car-dependent precipitation when pausing / pressing Start in each carriage
+const PAUSE_CAR_WEATHER: Record<
+  CarNodeId,
+  { mode: 'rain' | 'snow'; label: string }
+> = {
+  car_01: { mode: 'rain', label: 'Midnight Rain' },
+  car_02: { mode: 'snow', label: 'Winter Snowfall' },
+  car_03: { mode: 'rain', label: 'Storm Rain' },
+  car_04: { mode: 'snow', label: 'Moonlit Snow' },
+  car_05: { mode: 'rain', label: 'Driving Storm Rain' },
+};
+
 interface CarHotspotSpec {
   id: CarNodeId;
   lightIndex: number; // maps to LivingPauseStateRef.carLights[0..4]
@@ -412,7 +424,7 @@ export function PauseExpeditionOverlay({
   onOpenJournal,
   onSaveProgress,
 }: PauseExpeditionOverlayProps) {
-  const [uiHidden, setUiHidden] = useState(false);
+  const [uiHidden, setUiHidden] = useState(true);
   const [selectedCarId, setSelectedCarId] = useState<CarNodeId>(
     state.currentNodeId,
   );
@@ -783,6 +795,7 @@ export function PauseExpeditionOverlay({
   const inspectedCarLit = inspectedHotspot
     ? lightPowered[inspectedHotspot.lightIndex]
     : true;
+  const activeWeather = PAUSE_CAR_WEATHER[state.currentNodeId];
 
   return (
     <div
@@ -808,11 +821,12 @@ export function PauseExpeditionOverlay({
             height: 'max(100vh, calc(100vw * 9 / 16))',
           }}
         >
-          {/* Real-Time WebGL2 Living Scene Shader (Tree Sway, Floating Jinn, On/Off Lights, Volumetric Fog, Steam & Eyes) */}
+          {/* Real-Time WebGL2 Living Scene Shader (Moving Train, Car-Dependent Rain/Snow, Tree Sway, Floating Jinn, On/Off Lights, Fog & Eyes) */}
           <PauseLivingCanvas
             imageUrl={PAUSE_BG_URL}
             stateRef={livingStateRef}
             reduceMotion={reduceMotion}
+            weatherMode={activeWeather.mode}
           />
 
           {/* ================================================================
@@ -1019,8 +1033,17 @@ export function PauseExpeditionOverlay({
        * VIEWPORT-ANCHORED EDITORIAL PAUSE HUD (CLEANLY TOGGLED VIA [H] HIDE UI)
        * ==================================================================== */}
 
-      {/* Top-Right [H] HIDE UI / SHOW UI Toggle (always accessible) */}
-      <div className="absolute top-5 right-5 z-50">
+      {/* Top-Right [H] Show/Hide UI + Quick [ESC] Resume when UI is hidden */}
+      <div className="absolute top-5 right-5 z-50 flex items-center gap-2">
+        {uiHidden && (
+          <button
+            type="button"
+            onClick={handleResumeClick}
+            className="border border-[#dfb86d]/70 bg-[#171109]/88 px-3.5 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-[#fdf1d6] transition-colors hover:border-[#f3d48c] hover:bg-[#271d0f] cursor-pointer whitespace-nowrap"
+          >
+            [ESC] Resume
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setUiHidden((prev) => !prev)}
@@ -1042,8 +1065,9 @@ export function PauseExpeditionOverlay({
             uiHidden ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
-          <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#c8a35f]">
-            Nightline 05 · Paused
+          <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.22em] text-[#c8a35f]">
+            <span>Nightline 05 · Paused</span>
+            <span className="text-sky-200/80">{activeWeather.label}</span>
           </div>
           <h2 className="mt-1.5 font-serif text-lg font-normal tracking-wide text-[#f3e6cb]">
             5-Car Expedition Status

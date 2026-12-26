@@ -8,100 +8,135 @@ interface FoundNoteModalProps {
 }
 
 /**
- * Diegetic aged railway stationery reader for Notes 01–05 & the obscured [__] – [__] – 24 Timetable Card.
- * Renders Note 05 with dozens of hand-scratched tally marks showing countless previous attempts.
+ * Contemporary 2027 spatial-editorial journal note reader for all user-authored notes
+ * and the obscured [__] – [__] – 24 Timetable Card.
  */
 export function FoundNoteModal({ noteId, onClose }: FoundNoteModalProps) {
+  useEffect(() => {
+    if (!noteId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [noteId, onClose]);
+
   if (!noteId) return null;
   const note = NOTE_CATALOG[noteId];
   if (!note) return null;
 
-  const tallyGroups = note.hasTallyMarks
-    ? Math.floor((note.tallyCount ?? 47) / 5)
-    : 0;
-  const tallyRemainder = note.hasTallyMarks ? (note.tallyCount ?? 47) % 5 : 0;
+  const tallyTotal = note.tallyCount ?? 47;
+  const tallyGroups = note.hasTallyMarks ? Math.floor(tallyTotal / 5) : 0;
+  const tallyRemainder = note.hasTallyMarks ? tallyTotal % 5 : 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080c]/82 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06080c]/84 p-5 sm:p-8"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`${note.code} — ${note.author}`}
-        className={`relative w-full max-w-lg border px-7 py-7 shadow-2xl ${
-          note.isTimetableCard
-            ? 'border-[#b9985a] bg-[#ece3cf] text-[#1c1917]'
-            : 'border-[#9a8666] bg-[#f1e7d2] text-[#1f1a16]'
-        }`}
+        className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0d1016] text-zinc-100 shadow-[0_32px_90px_-16px_rgba(0,0,0,0.88)]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Subtle aged paper edge rules */}
+        {/* Subtle 2027 precision top rim highlight */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-2 border border-[#574938]/25"
+          className="pointer-events-none h-px w-full bg-gradient-to-r from-transparent via-amber-200/45 to-transparent"
         />
 
-        <div className="relative flex items-start justify-between gap-4 border-b border-[#574938]/30 pb-3">
-          <div>
-            <div className="font-mono text-[11px] uppercase tracking-[0.22em] text-[#6b5539]">
-              {note.code} · {note.author}
+        {/* Header: Unboxed quiet editorial metadata + crisp circular close control */}
+        <div className="flex items-start justify-between gap-6 px-7 pt-7 pb-5">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-medium text-zinc-400">
+              <span className="text-amber-300/95">{note.code}</span>
+              <span aria-hidden="true" className="text-zinc-600">
+                ·
+              </span>
+              <span className="text-zinc-200">{note.author}</span>
             </div>
-            <div className="mt-1 font-mono text-[10px] text-[#78654e]">
-              {note.locationLabel}
-            </div>
+            <div className="text-xs text-zinc-500">{note.locationLabel}</div>
           </div>
+
           <button
             type="button"
             onClick={onClose}
             aria-label="Close note"
-            className="flex h-7 w-7 items-center justify-center border border-[#574938]/40 text-[#3e3123] hover:bg-[#574938]/12 cursor-pointer"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-zinc-300 transition-colors duration-150 hover:bg-white/[0.14] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Main handwritten / stamped body */}
-        <div className="relative py-6">
+        <div className="mx-7 h-px bg-white/[0.07]" />
+
+        {/* Focal Content: Crisp high-legibility 2027 editorial presentation of the exact note text */}
+        <div className="px-7 py-8">
           {note.isTimetableCard ? (
-            <div className="space-y-4 text-center">
-              <div className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#5c4830]">
-                Nightline 05 · Platform Intercom Routing
+            <div className="space-y-6">
+              <div className="text-sm font-medium text-zinc-400">
+                Platform Intercom Dial Sequence
               </div>
-              <div className="flex items-center justify-center gap-3 font-mono text-2xl font-bold tracking-widest">
-                <span className="border-2 border-[#3b2f1f] bg-[#221d17] px-3.5 py-2 text-[#221d17] select-none">
-                  05
-                </span>
-                <span className="text-[#5c4830]">—</span>
-                <span className="border-2 border-[#3b2f1f] bg-[#221d17] px-3.5 py-2 text-[#221d17] select-none">
-                  10
-                </span>
-                <span className="text-[#5c4830]">—</span>
-                <span className="border-2 border-[#3b2f1f] bg-[#f8f2e4] px-3.5 py-2 text-[#1c1917]">
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.08] bg-[#141821] py-5">
+                  <span className="font-mono text-2xl font-semibold tracking-widest text-zinc-700 select-none">
+                    ██
+                  </span>
+                  <span className="mt-1.5 text-[11px] text-zinc-500">
+                    Obscured
+                  </span>
+                </div>
+                <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.08] bg-[#141821] py-5">
+                  <span className="font-mono text-2xl font-semibold tracking-widest text-zinc-700 select-none">
+                    ██
+                  </span>
+                  <span className="mt-1.5 text-[11px] text-zinc-500">
+                    Obscured
+                  </span>
+                </div>
+                <div className="flex flex-col items-center justify-center rounded-xl border border-amber-300/35 bg-amber-300/[0.08] py-5">
+                  <span className="font-mono text-2xl font-semibold tracking-widest text-amber-200 tabular-nums">
+                    24
+                  </span>
+                  <span className="mt-1.5 text-[11px] text-amber-200/75">
+                    Legible
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-sm leading-relaxed text-zinc-400">
+                The first two route digits have been blacked out. Only{' '}
+                <span className="font-mono font-semibold text-zinc-100 tabular-nums">
                   24
-                </span>
-              </div>
-              <p className="font-mono text-[11px] text-[#574938]">
-                First two route digits obliterated in black ink. Only <strong className="text-[#1c1917]">24</strong> remains legible.
+                </span>{' '}
+                remains readable.
               </p>
             </div>
           ) : (
-            <p className="font-serif text-lg leading-relaxed italic text-[#1e1814]">
+            <blockquote className="m-0 text-[22px] sm:text-[26px] font-medium leading-[1.42] tracking-[-0.018em] text-zinc-50 text-balance">
               &ldquo;{note.body}&rdquo;
-            </p>
+            </blockquote>
           )}
 
-          {/* Note 05 scratched tally marks representing countless failed cycles */}
+          {/* Note 05: Minimalist 2027 architectural tally-mark display */}
           {note.hasTallyMarks && (
-            <div className="mt-6 border-t border-[#574938]/25 pt-4">
-              <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-[#6b5539]">
-                Scratched along the lower margin
+            <div className="mt-7 rounded-xl border border-white/[0.08] bg-white/[0.025] p-5">
+              <div className="mb-3 flex items-baseline justify-between text-xs text-zinc-400">
+                <span>Scratched along the margin</span>
+                <span className="font-mono text-zinc-300 tabular-nums">
+                  {tallyTotal} marks
+                </span>
               </div>
               <svg
                 viewBox="0 0 420 76"
-                className="h-20 w-full text-[#241c17]"
-                aria-label="Dozens of scratched tally marks"
+                className="h-16 w-full text-zinc-200"
+                aria-label={`${tallyTotal} scratched tally marks`}
               >
                 {Array.from({ length: tallyGroups }).map((_, gIdx) => {
                   const col = gIdx % 5;
@@ -109,12 +144,24 @@ export function FoundNoteModal({ noteId, onClose }: FoundNoteModalProps) {
                   const ox = 10 + col * 80;
                   const oy = 8 + row * 34;
                   return (
-                    <g key={gIdx} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+                    <g
+                      key={gIdx}
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                    >
                       <line x1={ox} y1={oy} x2={ox - 1} y2={oy + 22} />
                       <line x1={ox + 10} y1={oy + 1} x2={ox + 9} y2={oy + 23} />
                       <line x1={ox + 20} y1={oy - 1} x2={ox + 21} y2={oy + 22} />
                       <line x1={ox + 30} y1={oy + 1} x2={ox + 29} y2={oy + 23} />
-                      <line x1={ox - 5} y1={oy + 19} x2={ox + 36} y2={oy + 3} strokeWidth="2.3" />
+                      <line
+                        x1={ox - 5}
+                        y1={oy + 19}
+                        x2={ox + 36}
+                        y2={oy + 3}
+                        stroke="#f5c97a"
+                        strokeWidth="2.2"
+                      />
                     </g>
                   );
                 })}
@@ -130,7 +177,7 @@ export function FoundNoteModal({ noteId, onClose }: FoundNoteModalProps) {
                       y1={oy}
                       x2={ox + (rIdx % 2 === 0 ? -1 : 1)}
                       y2={oy + 23}
-                      stroke="#111111"
+                      stroke="#ffffff"
                       strokeWidth="2.4"
                       strokeLinecap="round"
                     />
@@ -140,23 +187,25 @@ export function FoundNoteModal({ noteId, onClose }: FoundNoteModalProps) {
             </div>
           )}
 
+          {/* Clean secondary clue separated by generous whitespace & subtle hairline (no thick left bar) */}
           {note.annotation && (
-            <p className="mt-4 border-l-2 border-[#7c5d33] pl-3 font-mono text-[11px] text-[#59462f]">
+            <div className="mt-7 border-t border-white/[0.08] pt-4 text-sm leading-relaxed text-zinc-400">
               {note.annotation}
-            </p>
+            </div>
           )}
         </div>
 
-        <div className="relative flex items-center justify-between border-t border-[#574938]/30 pt-3">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-[#6e5c47]">
-            Logged to Journal [J]
+        {/* Footer: Quiet status text + crisp high-contrast primary close action */}
+        <div className="flex items-center justify-between gap-4 border-t border-white/[0.07] bg-white/[0.02] px-7 py-4">
+          <span className="text-xs text-zinc-500">
+            Saved to Journal · Press J anytime
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="border border-[#3d2e1e] bg-[#2a2017] px-4 py-1.5 font-mono text-[11px] uppercase tracking-wider text-[#f3e6cc] hover:bg-[#3c2d1f] cursor-pointer whitespace-nowrap"
+            className="rounded-xl bg-zinc-100 px-5 py-2.5 text-sm font-medium text-zinc-950 transition-colors duration-150 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 cursor-pointer whitespace-nowrap shrink-0"
           >
-            Pocket Note
+            Continue
           </button>
         </div>
       </div>

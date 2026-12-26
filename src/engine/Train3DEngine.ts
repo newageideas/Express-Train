@@ -831,6 +831,9 @@ export class Train3DEngine {
 
   public togglePause(): void {
     this.dispatch({ type: 'TOGGLE_PAUSE' });
+    if (this.state.paused) {
+      this.audio.stopCar2Gramophone(false);
+    }
   }
 
   public toggleMute(): void {
@@ -1135,6 +1138,7 @@ export class Train3DEngine {
       this.callbacks.onStateChange(this.state);
     }
 
+    this.audio.stopCar2Gramophone(false);
     this.activeVestibuleCutscene = { id, mode: 'car_swap', fromCar, toCar };
     this.keys.clear();
     this.isDragging = false;
@@ -1369,6 +1373,9 @@ export class Train3DEngine {
     spawnZ: number,
     spawnYaw: number,
   ): BuiltCar3D {
+    if (carId !== 'car_02') {
+      this.audio.stopCar2Gramophone(false);
+    }
     this.playerX = spawnX;
     this.playerZ = spawnZ;
     this.yaw = spawnYaw;
@@ -1529,6 +1536,28 @@ export class Train3DEngine {
         }
         this.callbacks.onOpenNote?.(def.itemId);
       }
+      return;
+    }
+
+    if (def.kind === 'gramophone_player') {
+      const playing = this.audio.toggleCar2Gramophone();
+      this.emitCaption(
+        playing
+          ? '[Brass Gramophone — Mozart D-Minor Instrumental Playing]'
+          : '[Brass Gramophone — Turned Off]',
+        true,
+      );
+      if (playing) {
+        this.pendingSounds.push({
+          carId: 'car_02',
+          x: def.position[0],
+          z: def.position[2],
+          loudness: 52,
+          kind: 'interaction',
+          tick: this.state.tick,
+        });
+      }
+      this.emitTelemetry();
       return;
     }
 
@@ -2626,6 +2655,24 @@ export class Train3DEngine {
       }
     }
 
+    // Animate Car 2 Brass Gramophone turntable, tonearm & amber status glow
+    if (this.builtCar.carId === 'car_02' && this.builtCar.gramophoneRig) {
+      const rig = this.builtCar.gramophoneRig;
+      const playing = this.audio.isCar2GramophonePlaying();
+      if (playing) {
+        rig.turntableGroup.rotation.y -= dt * 3.6;
+        rig.tonearmGroup.rotation.y += (0.32 - rig.tonearmGroup.rotation.y) * Math.min(1, 6 * dt);
+        rig.indicatorMat.color.setHex(0xfbbf24);
+        rig.indicatorMat.emissive.setHex(0xf59e0b);
+        rig.indicatorMat.emissiveIntensity = 1.45;
+      } else {
+        rig.tonearmGroup.rotation.y += (-0.18 - rig.tonearmGroup.rotation.y) * Math.min(1, 6 * dt);
+        rig.indicatorMat.color.setHex(0x4b5563);
+        rig.indicatorMat.emissive.setHex(0x111827);
+        rig.indicatorMat.emissiveIntensity = 0.2;
+      }
+    }
+
     // Animate Car 3 steam relief valve wheels & plumes
     if (this.builtCar.carId === 'car_03') {
       (['valve_rear', 'valve_mid_lower', 'valve_front'] as ValveId[]).forEach((vid) => {
@@ -3082,12 +3129,23 @@ export class Train3DEngine {
         bgCount,
       },
       nearPrompt: activeTarget
-        ? {
-            id: activeTarget.id,
-            label: activeTarget.label,
-            actionHint: activeTarget.actionHint,
-            kind: activeTarget.kind,
-          }
+        ? activeTarget.kind === 'gramophone_player'
+          ? {
+              id: activeTarget.id,
+              label: this.audio.isCar2GramophonePlaying()
+                ? 'Brass Gramophone (Playing)'
+                : 'Brass Gramophone — Mozart Instrumental',
+              actionHint: this.audio.isCar2GramophonePlaying()
+                ? 'Click or press [E] to Turn OFF'
+                : 'Click or press [E] to Turn ON',
+              kind: activeTarget.kind,
+            }
+          : {
+              id: activeTarget.id,
+              label: activeTarget.label,
+              actionHint: activeTarget.actionHint,
+              kind: activeTarget.kind,
+            }
         : null,
     });
   }

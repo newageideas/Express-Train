@@ -860,3 +860,331 @@ export function buildConductorIdCardAndLanyardProp(
 
   return root;
 }
+
+/**
+ * Procedurally paints a rich light-brown tan stitched leather journal cover texture
+ * with fine organic pebble grain, embossed double-line gold frame, and spine wear.
+ */
+function createLightBrownLeatherTexture(
+  maxAnisotropy: number,
+  emblemText: string,
+): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 640;
+  const ctx = c.getContext('2d')!;
+
+  // Warm light-brown / saddle-tan leather base gradient
+  const grad = ctx.createLinearGradient(0, 0, 512, 640);
+  grad.addColorStop(0, '#c08b56');
+  grad.addColorStop(0.45, '#ae7742');
+  grad.addColorStop(1, '#925e31');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 640);
+
+  // Subtle organic leather pebble grain
+  let seed = 0x51a7b3;
+  const rand = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) / 4294967295;
+  };
+  for (let i = 0; i < 4200; i++) {
+    const x = rand() * 512;
+    const y = rand() * 640;
+    const r = 1.2 + rand() * 2.8;
+    const light = rand() > 0.5;
+    ctx.fillStyle = light
+      ? `rgba(228, 184, 134, ${(0.04 + rand() * 0.06).toFixed(3)})`
+      : `rgba(74, 42, 18, ${(0.05 + rand() * 0.08).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Spine crease shading along left edge
+  const spineGrad = ctx.createLinearGradient(0, 0, 66, 0);
+  spineGrad.addColorStop(0, 'rgba(54, 29, 12, 0.55)');
+  spineGrad.addColorStop(0.55, 'rgba(90, 52, 22, 0.25)');
+  spineGrad.addColorStop(1, 'rgba(90, 52, 22, 0)');
+  ctx.fillStyle = spineGrad;
+  ctx.fillRect(0, 0, 66, 640);
+
+  // Double gold-tooled border & stitched perimeter
+  ctx.strokeStyle = 'rgba(232, 194, 118, 0.78)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(48, 34, 430, 572);
+  ctx.strokeStyle = 'rgba(218, 174, 96, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(58, 44, 410, 552);
+
+  // Stitched thread ticks around outer leather rim
+  ctx.strokeStyle = 'rgba(244, 224, 186, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([7, 7]);
+  ctx.strokeRect(24, 18, 466, 604);
+  ctx.setLineDash([]);
+
+  // Embossed cover plaque & Nightline 05 label
+  ctx.fillStyle = 'rgba(72, 42, 18, 0.34)';
+  ctx.fillRect(108, 168, 306, 94);
+  ctx.strokeStyle = 'rgba(235, 198, 124, 0.85)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(108, 168, 306, 94);
+
+  ctx.fillStyle = '#f3d9a4';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 26px Georgia, serif';
+  ctx.fillText('NIGHTLINE 05', 261, 208);
+  ctx.font = 'italic 18px Georgia, serif';
+  ctx.fillStyle = '#e7c686';
+  ctx.fillText(emblemText, 261, 240);
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = maxAnisotropy;
+
+  // Matching leather grain bump canvas
+  const bc = document.createElement('canvas');
+  bc.width = 256;
+  bc.height = 256;
+  const bctx = bc.getContext('2d')!;
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const v = Math.floor(96 + rand() * 64);
+    bctx.fillStyle = `rgb(${v},${v},${v})`;
+    bctx.fillRect(x, y, 3, 3);
+  }
+  const bump = new THREE.CanvasTexture(bc);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(2, 2);
+
+  return { map, bump };
+}
+
+/**
+ * CAR 2 VISIBLE NOTE REPLACEMENT: Light-Brown Leather-Bound Journal Prop
+ * - Grounded composite 3D book (bottom at Y = 0) sized generously (~26cm × 33cm) so players
+ *   spot it immediately on Car 2's marble lounge tables and Art Deco bar counter
+ * - Warm tan stitched leather covers, raised spine bands, cream deckle page block,
+ *   aged brass corner clasps, buckled leather strap, and crimson satin bookmark ribbon
+ */
+export function buildLeatherBoundJournalProp(
+  geos: THREE.BufferGeometry[],
+  mats: THREE.Material[],
+  texs: THREE.Texture[],
+  maxAnisotropy: number,
+  emblemText = 'FIELD JOURNAL',
+): THREE.Group {
+  const root = new THREE.Group();
+
+  const { map: leatherMap, bump: leatherBump } = createLightBrownLeatherTexture(
+    maxAnisotropy,
+    emblemText,
+  );
+  texs.push(leatherMap, leatherBump);
+
+  const leatherMat = new THREE.MeshStandardMaterial({
+    map: leatherMap,
+    bumpMap: leatherBump,
+    bumpScale: 0.012,
+    emissive: 0x3b220d,
+    emissiveIntensity: 0.34, // subtle warm readability lift in dimly lit Car 2
+    roughness: 0.64,
+    metalness: 0.06,
+  });
+  const spineLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0x9b6636,
+    bumpMap: leatherBump,
+    bumpScale: 0.014,
+    emissive: 0x2f1b0a,
+    emissiveIntensity: 0.28,
+    roughness: 0.68,
+    metalness: 0.05,
+  });
+  const pagesMat = new THREE.MeshStandardMaterial({
+    color: 0xf1e5c8,
+    emissive: 0x3b311e,
+    emissiveIntensity: 0.24,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const brassClaspMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd9b360,
+    emissive: 0x38280b,
+    emissiveIntensity: 0.22,
+    roughness: 0.24,
+    metalness: 0.9,
+    clearcoat: 0.25,
+  });
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: 0x991b2e,
+    emissive: 0x2a070d,
+    emissiveIntensity: 0.2,
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  mats.push(leatherMat, spineLeatherMat, pagesMat, brassClaspMat, ribbonMat);
+
+  const book = new THREE.Group();
+  book.rotation.y = 0.28;
+  root.add(book);
+
+  const W = 0.25; // width (X)
+  const D = 0.32; // height/length (Z)
+  const coverH = 0.009;
+  const pageH = 0.036;
+  const totalH = coverH * 2 + pageH;
+
+  // 1. Back leather cover resting flush at Y = 0
+  const coverGeo = new THREE.BoxGeometry(W, coverH, D);
+  geos.push(coverGeo);
+  const backCover = new THREE.Mesh(coverGeo, spineLeatherMat);
+  backCover.position.set(0, coverH / 2, 0);
+  book.add(backCover);
+
+  // 2. Thick cream deckle-edge page block recessed slightly inside covers
+  const pageGeo = new THREE.BoxGeometry(W - 0.016, pageH, D - 0.018);
+  geos.push(pageGeo);
+  const pages = new THREE.Mesh(pageGeo, pagesMat);
+  pages.position.set(0.005, coverH + pageH / 2, 0);
+  book.add(pages);
+
+  // 3. Front embossed light-brown leather cover
+  const frontCover = new THREE.Mesh(coverGeo, leatherMat);
+  frontCover.position.set(0, coverH + pageH + coverH / 2, 0);
+  book.add(frontCover);
+
+  // 4. Rounded leather spine + 4 raised binding ribs along -X edge
+  const spineGeo = new THREE.CylinderGeometry(totalH * 0.52, totalH * 0.52, D, 12);
+  spineGeo.rotateX(Math.PI / 2);
+  geos.push(spineGeo);
+  const spine = new THREE.Mesh(spineGeo, spineLeatherMat);
+  spine.position.set(-W / 2 + 0.004, totalH / 2, 0);
+  book.add(spine);
+
+  const ribGeo = new THREE.CylinderGeometry(totalH * 0.57, totalH * 0.57, 0.012, 10);
+  ribGeo.rotateX(Math.PI / 2);
+  geos.push(ribGeo);
+  [-0.105, -0.035, 0.035, 0.105].forEach((rz) => {
+    const rib = new THREE.Mesh(ribGeo, brassClaspMat);
+    rib.position.set(-W / 2 + 0.003, totalH / 2, rz);
+    book.add(rib);
+  });
+
+  // 5. Four beveled antique brass corner protectors on the front cover
+  const cornerGeo = new THREE.BoxGeometry(0.032, 0.013, 0.032);
+  geos.push(cornerGeo);
+  [
+    [W / 2 - 0.014, -D / 2 + 0.014],
+    [W / 2 - 0.014, D / 2 - 0.014],
+    [-W / 2 + 0.018, -D / 2 + 0.014],
+    [-W / 2 + 0.018, D / 2 - 0.014],
+  ].forEach(([cx, cz]) => {
+    const corner = new THREE.Mesh(cornerGeo, brassClaspMat);
+    corner.position.set(cx, totalH - 0.004, cz);
+    book.add(corner);
+  });
+
+  // 6. Leather wrap clasp strap & brass buckle over right fore-edge (+X)
+  const strapGeo = new THREE.BoxGeometry(0.068, 0.007, 0.034);
+  const strapSideGeo = new THREE.BoxGeometry(0.008, totalH + 0.004, 0.034);
+  const buckleGeo = new THREE.BoxGeometry(0.022, 0.012, 0.042);
+  geos.push(strapGeo, strapSideGeo, buckleGeo);
+
+  const strapTop = new THREE.Mesh(strapGeo, spineLeatherMat);
+  strapTop.position.set(W / 2 - 0.028, totalH + 0.003, 0);
+  book.add(strapTop);
+
+  const strapSide = new THREE.Mesh(strapSideGeo, spineLeatherMat);
+  strapSide.position.set(W / 2 + 0.002, totalH / 2, 0);
+  book.add(strapSide);
+
+  const buckle = new THREE.Mesh(buckleGeo, brassClaspMat);
+  buckle.position.set(W / 2 - 0.056, totalH + 0.005, 0);
+  book.add(buckle);
+
+  // 7. Crimson satin bookmark ribbon peeking out the bottom page edge
+  const ribbonGeo = new THREE.BoxGeometry(0.02, 0.003, 0.09);
+  geos.push(ribbonGeo);
+  const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
+  ribbon.position.set(0.025, coverH + 0.006, D / 2 + 0.032);
+  ribbon.rotation.y = 0.24;
+  book.add(ribbon);
+
+  return root;
+}
+
+/**
+ * CAR 2 BAR PROP: 1927 Cut-Crystal Spirit Decanter (Replaces placeholder orb behind Corner Bar)
+ */
+export function buildCrystalDecanterProp(
+  geos: THREE.BufferGeometry[],
+  mats: THREE.Material[],
+): THREE.Group {
+  const root = new THREE.Group();
+
+  const crystalMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe6f2ff,
+    roughness: 0.08,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.56,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+  });
+  const amberSpiritMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0x7c2d12,
+    emissiveIntensity: 0.45,
+    roughness: 0.16,
+    metalness: 0.1,
+  });
+  const brassCollarMat = new THREE.MeshStandardMaterial({
+    color: 0xd4af6a,
+    roughness: 0.24,
+    metalness: 0.88,
+  });
+  mats.push(crystalMat, amberSpiritMat, brassCollarMat);
+
+  // Faceted octagonal crystal body
+  const baseGeo = new THREE.CylinderGeometry(0.082, 0.09, 0.022, 8);
+  const bodyGeo = new THREE.CylinderGeometry(0.072, 0.086, 0.15, 8);
+  const liquidGeo = new THREE.CylinderGeometry(0.062, 0.074, 0.095, 8);
+  const neckGeo = new THREE.CylinderGeometry(0.024, 0.036, 0.078, 12);
+  const collarGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.016, 12);
+  const stopperGeo = new THREE.OctahedronGeometry(0.032, 0);
+  geos.push(baseGeo, bodyGeo, liquidGeo, neckGeo, collarGeo, stopperGeo);
+
+  const base = new THREE.Mesh(baseGeo, crystalMat);
+  base.position.y = 0.011;
+  root.add(base);
+
+  const liquid = new THREE.Mesh(liquidGeo, amberSpiritMat);
+  liquid.position.y = 0.072;
+  root.add(liquid);
+
+  const body = new THREE.Mesh(bodyGeo, crystalMat);
+  body.position.y = 0.095;
+  root.add(body);
+
+  const neck = new THREE.Mesh(neckGeo, crystalMat);
+  neck.position.y = 0.205;
+  root.add(neck);
+
+  const collar = new THREE.Mesh(collarGeo, brassCollarMat);
+  collar.position.y = 0.238;
+  root.add(collar);
+
+  const stopper = new THREE.Mesh(stopperGeo, crystalMat);
+  stopper.position.y = 0.274;
+  root.add(stopper);
+
+  return root;
+}
+

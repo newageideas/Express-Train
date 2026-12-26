@@ -17,6 +17,8 @@ import {
 import { createTrainPBRTextureSet } from './TrainTextureAtlas';
 import {
   buildConductorIdCardAndLanyardProp,
+  buildCrystalDecanterProp,
+  buildLeatherBoundJournalProp,
   buildRealisticFlashlightProp,
   buildRealisticMasterKeyProp,
 } from './Car1PropsBuilder';
@@ -94,6 +96,12 @@ export interface BuiltAnomalyRig {
   breakerLedMat: THREE.MeshStandardMaterial | null;
 }
 
+export interface BuiltGramophoneRig {
+  turntableGroup: THREE.Group;
+  tonearmGroup: THREE.Group;
+  indicatorMat: THREE.MeshStandardMaterial;
+}
+
 export interface BuiltCar3D {
   carId: CarNodeId;
   group: THREE.Group;
@@ -106,6 +114,7 @@ export interface BuiltCar3D {
   finaleRig: BuiltFinaleRig | null;
   car5HorrorRig: Car5HorrorRig | null;
   anomalyRig: BuiltAnomalyRig | null;
+  gramophoneRig: BuiltGramophoneRig | null;
   ceilingLightMats: THREE.MeshStandardMaterial[];
   flickerLightMats: THREE.MeshStandardMaterial[];
   bellowsSilhouettes: THREE.Object3D[];
@@ -551,32 +560,409 @@ function buildGrandCornerBarCar2(
     addCyl(parent, 0.19, 0.18, 0.09, 16, sx, 0.72, barFrontZ + 0.52, velvetMat, geos);
   });
 
-  // Backlit Arched Mirror & Tiered Liquor Gallery flush against the port (-Z) corner wall (slim 0.24m depth so behind-bar stays 0.95m walkable!)
+  // Backlit Arched Mirror & 3-Tier Curated Art Deco Display Gallery flush against the port (-Z) corner wall
   const backZ = -halfWidth + 0.13;
+  const shelfZ = backZ + 0.12;
   addBox(parent, 4.6, 2.35, 0.12, 7.3, 1.25, backZ, woodMat, geos);
   addBox(parent, 4.2, 1.25, 0.04, 7.3, 1.62, backZ + 0.07, mirrorMat, geos);
-  addBox(parent, 4.35, 0.06, 0.22, 7.3, 1.02, backZ + 0.12, marbleMat, geos);
-  addBox(parent, 4.35, 0.04, 0.18, 7.3, 1.45, backZ + 0.1, brassMat, geos);
-  addBox(parent, 4.35, 0.04, 0.18, 7.3, 1.86, backZ + 0.1, brassMat, geos);
-  // Warm golden cornice backlight bar above liquor shelves
+  addBox(parent, 4.35, 0.06, 0.24, 7.3, 1.02, shelfZ, marbleMat, geos);
+  addBox(parent, 4.35, 0.036, 0.20, 7.3, 1.45, shelfZ, brassMat, geos);
+  addBox(parent, 4.35, 0.036, 0.20, 7.3, 1.86, shelfZ, brassMat, geos);
+  // Warm golden cornice backlight bar above gallery shelves
   addBox(parent, 4.2, 0.05, 0.1, 7.3, 2.28, backZ + 0.12, lampGlowMat, geos);
 
-  // Gleaming colored glass liquor bottles lining both shelves
-  const bottleAmber = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x78350f, emissiveIntensity: 0.4, roughness: 0.12, metalness: 0.15 });
-  const bottleEmerald = new THREE.MeshStandardMaterial({ color: 0x059669, emissive: 0x064e3b, emissiveIntensity: 0.35, roughness: 0.12, metalness: 0.15 });
-  const bottleRuby = new THREE.MeshStandardMaterial({ color: 0xbe123c, emissive: 0x4c0519, emissiveIntensity: 0.38, roughness: 0.12, metalness: 0.15 });
-  mats.push(bottleAmber, bottleEmerald, bottleRuby);
-  const bMats = [bottleAmber, bottleEmerald, bottleRuby];
+  // =========================================================================
+  // SHELF TIER 3 (TOP SHELF, y = 1.878): SCALE MINIATURE TOY TRAIN + ART DECO CLOCK + BOOKS
+  // =========================================================================
+  const topY = 1.878;
+  const trainBaseMat = new THREE.MeshStandardMaterial({ color: 0x26170f, roughness: 0.55, metalness: 0.1 });
+  const locoBodyMat = new THREE.MeshStandardMaterial({ color: 0x163829, roughness: 0.28, metalness: 0.42 });
+  const locoIronMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.4, metalness: 0.78 });
+  const coachBurgundyMat = new THREE.MeshStandardMaterial({ color: 0x5c1824, roughness: 0.34, metalness: 0.24 });
+  const coachWalnutMat = new THREE.MeshStandardMaterial({ color: 0x4b2a17, roughness: 0.38, metalness: 0.18 });
+  const miniWindowGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffdf9a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.95,
+    roughness: 0.2,
+  });
+  mats.push(trainBaseMat, locoBodyMat, locoIronMat, coachBurgundyMat, coachWalnutMat, miniWindowGlowMat);
 
-  for (let row = 0; row < 2; row++) {
-    const by = row === 0 ? 1.18 : 1.6;
-    for (let i = 0; i < 9; i++) {
-      const bx = 5.45 + i * 0.45;
-      const bm = bMats[(i + row) % 3];
-      addCyl(parent, 0.042, 0.046, 0.22, 8, bx, by, backZ + 0.14, bm, geos);
-      addCyl(parent, 0.014, 0.022, 0.09, 6, bx, by + 0.15, backZ + 0.14, bm, geos);
-    }
+  // Miniature display track plinth + wooden sleepers + twin polished brass rails (X = 5.45..7.85)
+  addBox(parent, 2.38, 0.014, 0.12, 6.64, topY + 0.007, shelfZ + 0.01, trainBaseMat, geos);
+  for (let tx = 5.50; tx <= 7.78; tx += 0.075) {
+    addBox(parent, 0.018, 0.008, 0.092, tx, topY + 0.016, shelfZ + 0.01, coachWalnutMat, geos);
   }
+  addBox(parent, 2.32, 0.008, 0.007, 6.64, topY + 0.023, shelfZ - 0.018, brassMat, geos);
+  addBox(parent, 2.32, 0.008, 0.007, 6.64, topY + 0.023, shelfZ + 0.038, brassMat, geos);
+
+  const railTopY = topY + 0.027;
+
+  // 1) Miniature Steam Locomotive (facing -X along the shelf)
+  const locoGroup = new THREE.Group();
+  locoGroup.position.set(5.84, railTopY, shelfZ + 0.01);
+  parent.add(locoGroup);
+  // Chassis frame
+  addBox(locoGroup, 0.44, 0.022, 0.072, 0, 0.032, 0, locoIronMat, geos);
+  // Cylindrical boiler barrel (rotated along X)
+  const boilerGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.27, 14);
+  boilerGeo.rotateZ(Math.PI / 2);
+  geos.push(boilerGeo);
+  const boilerMesh = new THREE.Mesh(boilerGeo, locoBodyMat);
+  boilerMesh.position.set(-0.04, 0.076, 0);
+  locoGroup.add(boilerMesh);
+  // Brass boiler rings, flared smokestack, steam dome & warm headlamp
+  const bandGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.008, 14);
+  bandGeo.rotateZ(Math.PI / 2);
+  geos.push(bandGeo);
+  [-0.13, -0.04, 0.05].forEach((rx) => {
+    const band = new THREE.Mesh(bandGeo, brassMat);
+    band.position.set(rx, 0.076, 0);
+    locoGroup.add(band);
+  });
+  addCyl(locoGroup, 0.016, 0.011, 0.052, 10, -0.145, 0.128, 0, locoIronMat, geos);
+  addCyl(locoGroup, 0.019, 0.016, 0.01, 10, -0.145, 0.156, 0, brassMat, geos);
+  addCyl(locoGroup, 0.018, 0.022, 0.026, 10, -0.04, 0.122, 0, brassMat, geos);
+  // Front smokebox plate & glowing warm brass headlamp
+  const frontDiskGeo = new THREE.CylinderGeometry(0.034, 0.036, 0.012, 14);
+  frontDiskGeo.rotateZ(Math.PI / 2);
+  geos.push(frontDiskGeo);
+  const frontDisk = new THREE.Mesh(frontDiskGeo, locoIronMat);
+  frontDisk.position.set(-0.178, 0.076, 0);
+  locoGroup.add(frontDisk);
+  const lampGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.018, 10);
+  lampGeo.rotateZ(Math.PI / 2);
+  geos.push(lampGeo);
+  const headLamp = new THREE.Mesh(lampGeo, miniWindowGlowMat);
+  headLamp.position.set(-0.19, 0.104, 0);
+  locoGroup.add(headLamp);
+  // Cowcatcher plow
+  const plowGeo = new THREE.ConeGeometry(0.038, 0.055, 4);
+  plowGeo.rotateZ(Math.PI / 2);
+  geos.push(plowGeo);
+  const plow = new THREE.Mesh(plowGeo, brassMat);
+  plow.position.set(-0.225, 0.024, 0);
+  locoGroup.add(plow);
+  // Engineer cab with crimson roof & lit side window
+  addBox(locoGroup, 0.12, 0.095, 0.082, 0.15, 0.09, 0, locoBodyMat, geos);
+  addBox(locoGroup, 0.145, 0.014, 0.094, 0.15, 0.144, 0, coachBurgundyMat, geos);
+  addBox(locoGroup, 0.052, 0.034, 0.086, 0.15, 0.102, 0, miniWindowGlowMat, geos);
+  // 6 spoked brass drive wheels & connecting rods
+  const miniWheelGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.008, 12);
+  miniWheelGeo.rotateX(Math.PI / 2);
+  geos.push(miniWheelGeo);
+  [-0.14, -0.05, 0.04, 0.14].forEach((wx) => {
+    [-0.036, 0.036].forEach((wz) => {
+      const w = new THREE.Mesh(miniWheelGeo, brassMat);
+      w.position.set(wx, 0.022, wz);
+      locoGroup.add(w);
+    });
+  });
+  addBox(locoGroup, 0.29, 0.006, 0.006, -0.045, 0.024, 0.042, brassMat, geos);
+
+  // 2) Miniature Coal Tender
+  const tenderX = 6.32;
+  addBox(parent, 0.24, 0.068, 0.076, tenderX, railTopY + 0.056, shelfZ + 0.01, locoIronMat, geos);
+  addBox(parent, 0.25, 0.01, 0.082, tenderX, railTopY + 0.092, shelfZ + 0.01, brassMat, geos);
+  addBox(parent, 0.18, 0.026, 0.056, tenderX, railTopY + 0.104, shelfZ + 0.01, locoIronMat, geos);
+  // Coupler bar from loco to tender
+  addBox(parent, 0.10, 0.008, 0.012, 6.13, railTopY + 0.032, shelfZ + 0.01, brassMat, geos);
+  [tenderX - 0.075, tenderX + 0.075].forEach((wx) => {
+    [-0.034, 0.034].forEach((wz) => {
+      const w = new THREE.Mesh(miniWheelGeo, brassMat);
+      w.position.set(wx, railTopY + 0.02, shelfZ + 0.01 + wz);
+      parent.add(w);
+    });
+  });
+
+  // 3) Miniature Pullman Dining Car & Observation Caboose
+  const miniCoaches = [
+    { cx: 6.84, bodyMat: locoBodyMat, isRear: false },
+    { cx: 7.42, bodyMat: coachBurgundyMat, isRear: true },
+  ];
+  miniCoaches.forEach(({ cx, bodyMat, isRear }) => {
+    // Coupler
+    addBox(parent, 0.09, 0.008, 0.012, cx - 0.30, railTopY + 0.032, shelfZ + 0.01, brassMat, geos);
+    // Underframe & body
+    addBox(parent, 0.46, 0.018, 0.076, cx, railTopY + 0.03, shelfZ + 0.01, locoIronMat, geos);
+    addBox(parent, 0.44, 0.082, 0.078, cx, railTopY + 0.08, shelfZ + 0.01, bodyMat, geos);
+    // Clerestory roof
+    addBox(parent, 0.47, 0.012, 0.088, cx, railTopY + 0.125, shelfZ + 0.01, coachWalnutMat, geos);
+    addBox(parent, 0.36, 0.014, 0.044, cx, railTopY + 0.136, shelfZ + 0.01, brassMat, geos);
+    // Glowing golden miniature passenger windows along front face (+Z)
+    for (let wi = -1.5; wi <= 1.5; wi += 1.0) {
+      addBox(parent, 0.068, 0.036, 0.082, cx + wi * 0.095, railTopY + 0.084, shelfZ + 0.01, miniWindowGlowMat, geos);
+    }
+    // Bogie wheels
+    [cx - 0.16, cx - 0.11, cx + 0.11, cx + 0.16].forEach((wx) => {
+      [-0.034, 0.034].forEach((wz) => {
+        const w = new THREE.Mesh(miniWheelGeo, brassMat);
+        w.position.set(wx, railTopY + 0.018, shelfZ + 0.01 + wz);
+        parent.add(w);
+      });
+    });
+    // Observation balcony & tiny tail lantern on rear coach
+    if (isRear) {
+      addBox(parent, 0.05, 0.035, 0.076, cx + 0.245, railTopY + 0.056, shelfZ + 0.01, brassMat, geos);
+      addCyl(parent, 0.008, 0.008, 0.02, 8, cx + 0.265, railTopY + 0.085, shelfZ + 0.01, miniWindowGlowMat, geos);
+    }
+  });
+
+  // Art Deco Arched Mantel Clock on Top Shelf Right (X = 8.32)
+  const clockX = 8.32;
+  addBox(parent, 0.28, 0.022, 0.11, clockX, topY + 0.011, shelfZ + 0.01, brassMat, geos);
+  addBox(parent, 0.22, 0.15, 0.09, clockX, topY + 0.096, shelfZ + 0.01, coachWalnutMat, geos);
+  const clockArchGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.09, 18, 1, false, 0, Math.PI);
+  clockArchGeo.rotateX(Math.PI / 2);
+  clockArchGeo.rotateZ(Math.PI / 2);
+  geos.push(clockArchGeo);
+  const clockArch = new THREE.Mesh(clockArchGeo, coachWalnutMat);
+  clockArch.position.set(clockX, topY + 0.168, shelfZ + 0.01);
+  parent.add(clockArch);
+  const clockFaceMat = new THREE.MeshStandardMaterial({
+    color: 0xf4ead2,
+    emissive: 0x3b2f1c,
+    emissiveIntensity: 0.28,
+    roughness: 0.45,
+  });
+  mats.push(clockFaceMat);
+  const dialGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.008, 20);
+  dialGeo.rotateX(Math.PI / 2);
+  geos.push(dialGeo);
+  const dialMesh = new THREE.Mesh(dialGeo, clockFaceMat);
+  dialMesh.position.set(clockX, topY + 0.155, shelfZ + 0.058);
+  parent.add(dialMesh);
+  const bezelGeo = new THREE.TorusGeometry(0.071, 0.006, 8, 24);
+  geos.push(bezelGeo);
+  const bezel = new THREE.Mesh(bezelGeo, brassMat);
+  bezel.position.set(clockX, topY + 0.155, shelfZ + 0.061);
+  parent.add(bezel);
+  // Clock hands fixed at 11:55
+  addBox(parent, 0.006, 0.044, 0.004, clockX - 0.008, topY + 0.172, shelfZ + 0.065, locoIronMat, geos);
+  addBox(parent, 0.032, 0.005, 0.004, clockX + 0.012, topY + 0.155, shelfZ + 0.065, locoIronMat, geos);
+
+  // Stacked Vintage Hardcover Bar Guides & Ledger Volumes (X = 8.92)
+  const bookNavyMat = new THREE.MeshStandardMaterial({ color: 0x1e2c44, roughness: 0.68, metalness: 0.06 });
+  mats.push(bookNavyMat);
+  const bookMats = [locoBodyMat, coachBurgundyMat, bookNavyMat, coachWalnutMat];
+  for (let bi = 0; bi < 4; bi++) {
+    const bx = 8.78 + bi * 0.042;
+    const bh = 0.21 + (bi % 2) * 0.025;
+    addBox(parent, 0.032, bh, 0.135, bx, topY + bh / 2, shelfZ + 0.01, bookMats[bi], geos);
+    addBox(parent, 0.034, 0.009, 0.006, bx, topY + bh * 0.72, shelfZ + 0.079, brassMat, geos);
+  }
+  // Leaning bookend volume
+  const leanBook = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.20, 0.135), coachBurgundyMat);
+  geos.push(leanBook.geometry);
+  leanBook.position.set(9.02, topY + 0.095, shelfZ + 0.01);
+  leanBook.rotation.z = 0.28;
+  parent.add(leanBook);
+
+  // =========================================================================
+  // SHELF TIER 2 (MIDDLE SHELF, y = 1.468): CRYSTAL STEMWARE, 4 SCULPTED LUXURY BOTTLES, SHAKER & ICE BUCKET
+  // =========================================================================
+  const midY = 1.468;
+
+  const crystalGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xebf5ff,
+    roughness: 0.06,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.44,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+  });
+  const silverChromeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdce4ee,
+    roughness: 0.14,
+    metalness: 0.94,
+    clearcoat: 0.35,
+  });
+  const labelPaperMat = new THREE.MeshStandardMaterial({
+    color: 0xede2cb,
+    roughness: 0.85,
+    metalness: 0.02,
+  });
+  const waxSealMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    roughness: 0.36,
+    metalness: 0.08,
+  });
+  const darkEmeraldGlass = new THREE.MeshPhysicalMaterial({
+    color: 0x0e2a1f,
+    roughness: 0.09,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+  });
+  const darkCognacGlass = new THREE.MeshPhysicalMaterial({
+    color: 0x4b1f0c,
+    emissive: 0x260c02,
+    emissiveIntensity: 0.28,
+    roughness: 0.1,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+  });
+  const darkBordeauxGlass = new THREE.MeshPhysicalMaterial({
+    color: 0x260914,
+    roughness: 0.08,
+    metalness: 0.1,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+  });
+  const frostedGinGlass = new THREE.MeshPhysicalMaterial({
+    color: 0xd8e8f6,
+    roughness: 0.18,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.62,
+    clearcoat: 0.9,
+  });
+  mats.push(
+    crystalGlassMat,
+    silverChromeMat,
+    labelPaperMat,
+    waxSealMat,
+    darkEmeraldGlass,
+    darkCognacGlass,
+    darkBordeauxGlass,
+    frostedGinGlass,
+  );
+
+  // 1) 4 Delicate Cut-Crystal Coupe Cocktail Glasses (LatheGeometry, X = 5.45..6.10)
+  const coupeProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.036, 0.0),
+    new THREE.Vector2(0.034, 0.006),
+    new THREE.Vector2(0.006, 0.012),
+    new THREE.Vector2(0.005, 0.088),
+    new THREE.Vector2(0.014, 0.098),
+    new THREE.Vector2(0.048, 0.114),
+    new THREE.Vector2(0.052, 0.148),
+    new THREE.Vector2(0.049, 0.148),
+    new THREE.Vector2(0.043, 0.116),
+    new THREE.Vector2(0.0, 0.104),
+  ];
+  const coupeGeo = new THREE.LatheGeometry(coupeProfile, 16);
+  geos.push(coupeGeo);
+  [5.46, 5.66, 5.86, 6.06].forEach((gx) => {
+    const glass = new THREE.Mesh(coupeGeo, crystalGlassMat);
+    glass.position.set(gx, midY, shelfZ + 0.01);
+    parent.add(glass);
+  });
+
+  // 2) ONLY 4 Sculpted Luxury Vintage Spirit Bottles (LatheGeometry curved shoulders, foil necks, cream labels)
+  const tallWineProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.038, 0.0),
+    new THREE.Vector2(0.040, 0.17),
+    new THREE.Vector2(0.034, 0.21),
+    new THREE.Vector2(0.016, 0.24),
+    new THREE.Vector2(0.014, 0.305),
+    new THREE.Vector2(0.017, 0.312),
+    new THREE.Vector2(0.013, 0.318),
+    new THREE.Vector2(0.0, 0.318),
+  ];
+  const cognacDecanterProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.052, 0.0),
+    new THREE.Vector2(0.056, 0.035),
+    new THREE.Vector2(0.052, 0.135),
+    new THREE.Vector2(0.034, 0.175),
+    new THREE.Vector2(0.017, 0.195),
+    new THREE.Vector2(0.016, 0.245),
+    new THREE.Vector2(0.022, 0.254),
+    new THREE.Vector2(0.0, 0.254),
+  ];
+  const tallWineGeo = new THREE.LatheGeometry(tallWineProfile, 18);
+  const cognacGeo = new THREE.LatheGeometry(cognacDecanterProfile, 18);
+  geos.push(tallWineGeo, cognacGeo);
+
+  const luxuryBottles = [
+    { x: 6.52, geo: tallWineGeo, mat: darkEmeraldGlass, foilMat: brassMat, labelY: 0.105, labelR: 0.041, neckY: 0.292 },
+    { x: 6.84, geo: cognacGeo, mat: darkCognacGlass, foilMat: brassMat, labelY: 0.088, labelR: 0.055, neckY: 0.232 },
+    { x: 7.16, geo: tallWineGeo, mat: darkBordeauxGlass, foilMat: waxSealMat, labelY: 0.105, labelR: 0.041, neckY: 0.292 },
+    { x: 7.46, geo: tallWineGeo, mat: frostedGinGlass, foilMat: silverChromeMat, labelY: 0.112, labelR: 0.041, neckY: 0.292 },
+  ];
+  luxuryBottles.forEach((b) => {
+    const bMesh = new THREE.Mesh(b.geo, b.mat);
+    bMesh.position.set(b.x, midY, shelfZ + 0.01);
+    parent.add(bMesh);
+    // Curved parchment front label
+    const lblGeo = new THREE.CylinderGeometry(b.labelR, b.labelR, 0.072, 14, 1, true, -0.75, 1.5);
+    geos.push(lblGeo);
+    const lbl = new THREE.Mesh(lblGeo, labelPaperMat);
+    lbl.position.set(b.x, midY + b.labelY, shelfZ + 0.01);
+    parent.add(lbl);
+    // Metallic foil / wax neck capsule
+    addCyl(parent, 0.0165, 0.0165, 0.048, 12, b.x, midY + b.neckY, shelfZ + 0.01, b.foilMat, geos);
+  });
+
+  // 3) Polished Silver Cobbler Cocktail Shaker, Brass Ice Bucket & Hourglass Jigger (X = 7.94..8.56)
+  const shakerProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.032, 0.0),
+    new THREE.Vector2(0.044, 0.155),
+    new THREE.Vector2(0.042, 0.165),
+    new THREE.Vector2(0.024, 0.205),
+    new THREE.Vector2(0.021, 0.232),
+    new THREE.Vector2(0.0, 0.236),
+  ];
+  const shakerGeo = new THREE.LatheGeometry(shakerProfile, 18);
+  geos.push(shakerGeo);
+  const shaker = new THREE.Mesh(shakerGeo, silverChromeMat);
+  shaker.position.set(7.96, midY, shelfZ + 0.01);
+  parent.add(shaker);
+
+  // Brass Ice Bucket with twin ring handles & gleaming ice cubes
+  const bucketX = 8.28;
+  addCyl(parent, 0.072, 0.056, 0.155, 16, bucketX, midY + 0.078, shelfZ + 0.01, brassMat, geos);
+  addCyl(parent, 0.075, 0.075, 0.01, 16, bucketX, midY + 0.155, shelfZ + 0.01, silverChromeMat, geos);
+  const ringGeo = new THREE.TorusGeometry(0.018, 0.004, 8, 14);
+  geos.push(ringGeo);
+  [-0.072, 0.072].forEach((rx) => {
+    const r = new THREE.Mesh(ringGeo, brassMat);
+    r.position.set(bucketX + rx, midY + 0.105, shelfZ + 0.01);
+    r.rotation.y = Math.PI / 2;
+    parent.add(r);
+  });
+  // Double-sided hourglass brass jigger
+  addCyl(parent, 0.024, 0.01, 0.042, 12, 8.54, midY + 0.064, shelfZ + 0.01, brassMat, geos);
+  addCyl(parent, 0.01, 0.022, 0.042, 12, 8.54, midY + 0.021, shelfZ + 0.01, brassMat, geos);
+
+  // 4) Vintage Brass Bar Service Bell & Embossed Coaster Stack (X = 8.95)
+  addCyl(parent, 0.052, 0.058, 0.016, 16, 8.92, midY + 0.008, shelfZ + 0.01, coachWalnutMat, geos);
+  const bellDomeGeo = new THREE.SphereGeometry(0.044, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  geos.push(bellDomeGeo);
+  const bellDome = new THREE.Mesh(bellDomeGeo, brassMat);
+  bellDome.position.set(8.92, midY + 0.016, shelfZ + 0.01);
+  parent.add(bellDome);
+  addCyl(parent, 0.012, 0.012, 0.014, 10, 8.92, midY + 0.064, shelfZ + 0.01, silverChromeMat, geos);
+  addCyl(parent, 0.044, 0.044, 0.026, 14, 9.12, midY + 0.013, shelfZ + 0.01, brassMat, geos);
+
+  // =========================================================================
+  // SHELF TIER 1 (LOWER MARBLE BACK COUNTER, y = 1.05): TRAY + ROCKS GLASSES & BRASS COFFEE SAMOVAR
+  // (Center X = 7.2 stays open for the interactive 1927 Crystal Decanter pickup!)
+  // =========================================================================
+  const counterY = 1.05;
+  // Left: Brass serving tray with 2 crystal rocks glasses
+  addCyl(parent, 0.14, 0.13, 0.012, 18, 5.75, counterY + 0.006, shelfZ + 0.01, brassMat, geos);
+  [5.69, 5.81].forEach((rx) => {
+    addCyl(parent, 0.032, 0.028, 0.078, 12, rx, counterY + 0.05, shelfZ + 0.01, crystalGlassMat, geos);
+  });
+  // Right: Vintage Brass Coffee Samovar / Espresso Urn (X = 8.75)
+  addBox(parent, 0.16, 0.024, 0.16, 8.75, counterY + 0.012, shelfZ + 0.01, coachWalnutMat, geos);
+  addCyl(parent, 0.055, 0.072, 0.05, 14, 8.75, counterY + 0.048, shelfZ + 0.01, brassMat, geos);
+  addCyl(parent, 0.078, 0.068, 0.17, 16, 8.75, counterY + 0.155, shelfZ + 0.01, brassMat, geos);
+  const urnLidGeo = new THREE.SphereGeometry(0.074, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  geos.push(urnLidGeo);
+  const urnLid = new THREE.Mesh(urnLidGeo, brassMat);
+  urnLid.position.set(8.75, counterY + 0.24, shelfZ + 0.01);
+  parent.add(urnLid);
+  addCyl(parent, 0.014, 0.01, 0.032, 10, 8.75, counterY + 0.32, shelfZ + 0.01, coachWalnutMat, geos);
+  // Brass spigot facing forward (+Z)
+  addBox(parent, 0.018, 0.018, 0.055, 8.75, counterY + 0.125, shelfZ + 0.095, brassMat, geos);
 
   // Overhead Brass Stemware Canopy hung from ceiling above the Corner Bar
   addBox(parent, 4.3, 0.07, 0.54, 7.3, 2.48, barFrontZ, woodMat, geos);
@@ -592,7 +978,7 @@ function buildGrandCornerBarCar2(
   );
 }
 
-/** Vintage Brass-Horn Gramophone on an inlaid mahogany corner pedestal */
+/** Vintage Interactive Brass-Horn Gramophone on an inlaid mahogany corner pedestal */
 function addBrassGramophone(
   parent: THREE.Object3D,
   x: number,
@@ -600,17 +986,79 @@ function addBrassGramophone(
   woodMat: THREE.Material,
   brassMat: THREE.Material,
   geos: THREE.BufferGeometry[],
-): void {
-  addBox(parent, 0.48, 0.82, 0.48, x, 0.41, z, woodMat, geos);
-  addBox(parent, 0.38, 0.18, 0.38, x, 0.91, z, woodMat, geos);
-  addCyl(parent, 0.14, 0.14, 0.02, 16, x, 1.01, z, brassMat, geos);
-  // Flared brass acoustic horn
-  const hornGeo = new THREE.ConeGeometry(0.24, 0.46, 14, 1, true);
+  mats: THREE.Material[],
+): BuiltGramophoneRig {
+  // Mahogany pedestal & upper cabinet
+  addBox(parent, 0.50, 0.82, 0.50, x, 0.41, z, woodMat, geos);
+  addBox(parent, 0.40, 0.18, 0.40, x, 0.91, z, woodMat, geos);
+  addBox(parent, 0.42, 0.02, 0.42, x, 0.82, z, brassMat, geos);
+
+  // Brass crank handle on cabinet side facing the aisle (-Z)
+  addCyl(parent, 0.01, 0.01, 0.11, 8, x, 0.91, z - 0.24, brassMat, geos);
+
+  // Spinning 78-RPM shellac vinyl platter + crimson/gold center label
+  const vinylMat = new THREE.MeshStandardMaterial({
+    color: 0x111317,
+    roughness: 0.24,
+    metalness: 0.28,
+  });
+  const labelMat = new THREE.MeshStandardMaterial({
+    color: 0x8f1d28,
+    emissive: 0x260609,
+    emissiveIntensity: 0.25,
+    roughness: 0.55,
+  });
+  const indicatorMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5563,
+    emissive: 0x111827,
+    emissiveIntensity: 0.2,
+    roughness: 0.22,
+    metalness: 0.35,
+  });
+  mats.push(vinylMat, labelMat, indicatorMat);
+
+  const turntableGroup = new THREE.Group();
+  turntableGroup.position.set(x, 1.012, z);
+  parent.add(turntableGroup);
+
+  addCyl(turntableGroup, 0.155, 0.16, 0.014, 24, 0, 0, 0, brassMat, geos);
+  addCyl(turntableGroup, 0.145, 0.145, 0.008, 24, 0, 0.010, 0, vinylMat, geos);
+  addCyl(turntableGroup, 0.048, 0.048, 0.010, 18, 0, 0.011, 0, labelMat, geos);
+  addCyl(turntableGroup, 0.006, 0.006, 0.032, 8, 0, 0.022, 0, brassMat, geos);
+  // Small white/gold radial strobe mark on label so platter rotation reads unmistakably
+  addBox(turntableGroup, 0.032, 0.004, 0.007, 0.024, 0.017, 0, brassMat, geos);
+
+  // Articulated brass tonearm & stylus head
+  const tonearmGroup = new THREE.Group();
+  tonearmGroup.position.set(x + 0.14, 1.05, z + 0.11);
+  parent.add(tonearmGroup);
+  addCyl(tonearmGroup, 0.016, 0.02, 0.06, 10, 0, -0.02, 0, brassMat, geos);
+  const armMeshGeo = new THREE.BoxGeometry(0.17, 0.012, 0.012);
+  geos.push(armMeshGeo);
+  const armMesh = new THREE.Mesh(armMeshGeo, brassMat);
+  armMesh.position.set(-0.085, 0.01, -0.02);
+  armMesh.rotation.y = 0.22;
+  tonearmGroup.add(armMesh);
+
+  // Subtle amber power jewel on the front face of the cabinet (-Z facing aisle)
+  const jewelGeo = new THREE.SphereGeometry(0.016, 12, 10);
+  geos.push(jewelGeo);
+  const jewel = new THREE.Mesh(jewelGeo, indicatorMat);
+  jewel.position.set(x - 0.11, 0.91, z - 0.205);
+  parent.add(jewel);
+
+  // Flared brass acoustic horn angled gracefully toward the Car 2 lounge
+  const hornGeo = new THREE.ConeGeometry(0.25, 0.48, 18, 1, true);
   geos.push(hornGeo);
-  const horn = new THREE.Mesh(hornGeo, brassMat);
-  horn.position.set(x + 0.08, 1.32, z - 0.06);
-  horn.rotation.set(0.45, 0.4, -0.85);
+  const hornMatDouble = brassMat.clone();
+  hornMatDouble.side = THREE.DoubleSide;
+  mats.push(hornMatDouble);
+  const horn = new THREE.Mesh(hornGeo, hornMatDouble);
+  horn.position.set(x + 0.07, 1.34, z - 0.08);
+  horn.rotation.set(0.45, 0.35, -0.82);
   parent.add(horn);
+
+  return { turntableGroup, tonearmGroup, indicatorMat };
 }
 
 /** Draped Velvet Curtains & Brass Wall Sconces framing Panoramic Passenger Windows */
@@ -1496,6 +1944,7 @@ export function buildWideBodyCar3D(
   const bellowsSilhouettes: THREE.Object3D[] = [];
   let finaleRig: BuiltFinaleRig | null = null;
   let car5HorrorRig: Car5HorrorRig | null = null;
+  let gramophoneRig: BuiltGramophoneRig | null = null;
 
   // Full Lavish Horror-Cinema Procedural PBR Texture Suite
   const pbr = createTrainPBRTextureSet(budget, maxAnisotropy);
@@ -2334,8 +2783,16 @@ export function buildWideBodyCar3D(
       colliders.push({ minX: tx - 0.9, maxX: tx + 0.9, minZ: halfWidth - 1.18, maxZ: halfWidth });
     });
 
-    // 4. Vintage Brass-Horn Gramophone in Rear Starboard Corner
-    addBrassGramophone(group, -8.8, halfWidth - 0.42, mahoganyMat, brassMat, geos);
+    // 4. Vintage Interactive Brass-Horn Gramophone in Rear Starboard Corner (Right Side)
+    gramophoneRig = addBrassGramophone(
+      group,
+      -8.8,
+      halfWidth - 0.42,
+      mahoganyMat,
+      brassMat,
+      geos,
+      mats,
+    );
   } else if (carId === 'car_03') {
     // CAR 3: GOTHIC-INDUSTRIAL CAST-IRON BOILER & FURNACE CAR (3.6m WIDE)
     const fireboxMat = new THREE.MeshStandardMaterial({
@@ -3088,48 +3545,14 @@ export function buildWideBodyCar3D(
       return;
     }
 
-    // DIEGETIC HANDWRITTEN NOTES (Notes 01–05 & Timetable Card): render as authentic cream railway slips/cards!
-    if (hs.kind === 'item' && hs.itemId && NOTE_CATALOG[hs.itemId]) {
-      const isTimetable = Boolean(NOTE_CATALOG[hs.itemId].isTimetableCard);
-      const paperGroup = new THREE.Group();
-      const paperMat = new THREE.MeshStandardMaterial({
-        color: isTimetable ? 0xe7dcc2 : 0xf1e7ce,
-        emissive: 0x3b2f1c,
-        emissiveIntensity: 0.28,
-        roughness: 0.88,
-        metalness: 0.04,
-      });
-      const inkMat = new THREE.MeshBasicMaterial({
-        color: isTimetable ? 0x1e293b : 0x292524,
-      });
-      mats.push(paperMat, inkMat);
-
-      const sheetGeo = new THREE.BoxGeometry(isTimetable ? 0.2 : 0.24, 0.008, isTimetable ? 0.13 : 0.18);
-      const lineGeo = new THREE.BoxGeometry(0.15, 0.002, 0.012);
-      geos.push(sheetGeo, lineGeo);
-      const sheet = new THREE.Mesh(sheetGeo, paperMat);
-      paperGroup.add(sheet);
-
-      for (let li = 0; li < 3; li++) {
-        const lMesh = new THREE.Mesh(lineGeo, inkMat);
-        lMesh.position.set(0, 0.0055, -0.04 + li * 0.036);
-        paperGroup.add(lMesh);
-      }
-
-      // Wall-taped notes (Car 2 locker, Car 3 panel, Car 4 timetable, Car 5 final door) tilt upright; floor/seat/suitcase notes lie flat
-      if (hs.position[1] > 0.75) {
-        paperGroup.rotation.x = Math.PI * 0.48;
-        paperGroup.rotation.z = 0.08;
-      } else {
-        paperGroup.rotation.y = 0.32;
-      }
-      hsGroup.add(paperGroup);
-
-      const hitGeo = new THREE.BoxGeometry(0.68, 0.68, 0.68);
+    // CAR 2 INTERACTIVE GRAMOPHONE PLAYER HOTSPOT (Right side of Car 2 — invisible hit proxy over 3D gramophone)
+    if (hs.kind === 'gramophone_player') {
+      const hitGeo = new THREE.BoxGeometry(0.86, 1.35, 0.86);
       geos.push(hitGeo);
       const hitMat = new THREE.MeshBasicMaterial({ visible: false });
       mats.push(hitMat);
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+      hitMesh.position.y = 0.08;
       hitMesh.userData.hotspotId = hs.id;
       hsGroup.add(hitMesh);
 
@@ -3147,7 +3570,161 @@ export function buildWideBodyCar3D(
         ringMesh: dummyMesh,
         baseY: 0,
         propAnimationMode: 'grounded',
-        propRoot: paperGroup,
+      });
+      return;
+    }
+
+    // CAR 2 PROP REPLACEMENTS: Replace orbs with 1 realistic Master Key, 2 clearly visible light-brown leather-bound journals, and a crystal decanter
+    if (
+      carId === 'car_02' &&
+      hs.kind === 'item' &&
+      (hs.itemId === 'oil_lamp_c2' ||
+        hs.itemId === 'gramophone_note_c2' ||
+        hs.itemId === 'bar_ledger_c2' ||
+        hs.itemId === 'spirit_decanter_c2')
+    ) {
+      let propGroup: THREE.Group;
+      let animationMode: 'grounded' | 'floating_key' = 'grounded';
+
+      if (hs.itemId === 'oil_lamp_c2') {
+        propGroup = buildRealisticMasterKeyProp(geos, mats, texs, maxAnisotropy);
+        animationMode = 'floating_key';
+      } else if (hs.itemId === 'gramophone_note_c2') {
+        propGroup = buildLeatherBoundJournalProp(
+          geos,
+          mats,
+          texs,
+          maxAnisotropy,
+          'NOTE 02',
+        );
+      } else if (hs.itemId === 'bar_ledger_c2') {
+        propGroup = buildLeatherBoundJournalProp(
+          geos,
+          mats,
+          texs,
+          maxAnisotropy,
+          'INTERCEPTED',
+        );
+      } else {
+        propGroup = buildCrystalDecanterProp(geos, mats);
+      }
+
+      hsGroup.add(propGroup);
+
+      const hitW = 0.64;
+      const hitH = animationMode === 'floating_key' ? 0.56 : 0.46;
+      const hitD = 0.64;
+      const hitGeo = new THREE.BoxGeometry(hitW, hitH, hitD);
+      geos.push(hitGeo);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      mats.push(hitMat);
+      const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+      hitMesh.position.y = animationMode === 'floating_key' ? 0.0 : 0.16;
+      hitMesh.userData.hotspotId = hs.id;
+      hsGroup.add(hitMesh);
+
+      const dummyGeo = new THREE.BufferGeometry();
+      geos.push(dummyGeo);
+      const dummyMesh = new THREE.Mesh(dummyGeo, hitMat);
+      dummyMesh.visible = false;
+
+      group.add(hsGroup);
+      hotspots.push({
+        def: hs,
+        group: hsGroup,
+        hitMesh,
+        coreMesh: dummyMesh,
+        ringMesh: dummyMesh,
+        baseY: 0,
+        propAnimationMode: animationMode,
+        propRoot: propGroup,
+      });
+      return;
+    }
+
+    // ALL USER-AUTHORED NOTES (Notes 01–05): render as visible light-brown leather-bound journals!
+    // Timetable Card ([__] – [__] – 24) remains a punched transit card.
+    if (hs.kind === 'item' && hs.itemId && NOTE_CATALOG[hs.itemId]) {
+      const noteEntry = NOTE_CATALOG[hs.itemId];
+      const isTimetable = Boolean(noteEntry.isTimetableCard);
+
+      let propRoot: THREE.Group;
+      if (isTimetable) {
+        const paperGroup = new THREE.Group();
+        const paperMat = new THREE.MeshStandardMaterial({
+          color: 0xe7dcc2,
+          emissive: 0x3b2f1c,
+          emissiveIntensity: 0.28,
+          roughness: 0.88,
+          metalness: 0.04,
+        });
+        const inkMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+        mats.push(paperMat, inkMat);
+
+        const sheetGeo = new THREE.BoxGeometry(0.2, 0.008, 0.13);
+        const lineGeo = new THREE.BoxGeometry(0.15, 0.002, 0.012);
+        geos.push(sheetGeo, lineGeo);
+        paperGroup.add(new THREE.Mesh(sheetGeo, paperMat));
+
+        for (let li = 0; li < 3; li++) {
+          const lMesh = new THREE.Mesh(lineGeo, inkMat);
+          lMesh.position.set(0, 0.0055, -0.04 + li * 0.036);
+          paperGroup.add(lMesh);
+        }
+        paperGroup.rotation.x = Math.PI * 0.48;
+        paperGroup.rotation.z = 0.08;
+        propRoot = paperGroup;
+      } else {
+        const journalGroup = buildLeatherBoundJournalProp(
+          geos,
+          mats,
+          texs,
+          maxAnisotropy,
+          noteEntry.code,
+        );
+        // For elevated wall-side placements (Car 3 panel, Car 5 final door), rest the journal on a compact brass/walnut ledge
+        if (hs.position[1] > 0.75) {
+          const ledgeMat = new THREE.MeshStandardMaterial({
+            color: 0x3d2415,
+            roughness: 0.55,
+            metalness: 0.25,
+          });
+          mats.push(ledgeMat);
+          const ledgeGeo = new THREE.BoxGeometry(0.38, 0.024, 0.36);
+          geos.push(ledgeGeo);
+          const ledge = new THREE.Mesh(ledgeGeo, ledgeMat);
+          ledge.position.set(0, -0.012, 0);
+          hsGroup.add(ledge);
+        }
+        propRoot = journalGroup;
+      }
+
+      hsGroup.add(propRoot);
+
+      const hitGeo = new THREE.BoxGeometry(0.7, 0.62, 0.7);
+      geos.push(hitGeo);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      mats.push(hitMat);
+      const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+      hitMesh.position.y = isTimetable ? 0 : 0.12;
+      hitMesh.userData.hotspotId = hs.id;
+      hsGroup.add(hitMesh);
+
+      const dummyGeo = new THREE.BufferGeometry();
+      geos.push(dummyGeo);
+      const dummyMesh = new THREE.Mesh(dummyGeo, hitMat);
+      dummyMesh.visible = false;
+
+      group.add(hsGroup);
+      hotspots.push({
+        def: hs,
+        group: hsGroup,
+        hitMesh,
+        coreMesh: dummyMesh,
+        ringMesh: dummyMesh,
+        baseY: 0,
+        propAnimationMode: 'grounded',
+        propRoot,
       });
       return;
     }
@@ -3246,6 +3823,7 @@ export function buildWideBodyCar3D(
     finaleRig,
     car5HorrorRig,
     anomalyRig,
+    gramophoneRig,
     ceilingLightMats,
     flickerLightMats,
     bellowsSilhouettes,
