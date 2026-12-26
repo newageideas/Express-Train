@@ -1,0 +1,2124 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  CAR_NODES,
+  ORBITAL_DECISIONS,
+  computeFinaleEvaluation,
+  computeNodeUnlockScore,
+  createInitialGameState,
+  gameReducer,
+  getCarChassis,
+  resolveActiveZoneLabel,
+  type CabinId,
+  type Car3Lane,
+  type CarHotspotDef,
+  type CarNodeId,
+  type GameAction,
+  type GameState,
+  type PlayerTelemetry,
+  type ProjectedOrbitalOption,
+  type StationCarId,
+  type StationDoorEvent,
+  type ValveId,
+} from './gameReducer';
+import {
+  buildWideBodyCar3D,
+  type BuiltCar3D,
+  type BuiltHotspot,
+  type SteamPuff,
+} from './Car3DBuilder';
+import { ExteriorParallax3D } from './ExteriorParallax3D';
+import { createLODBudget, type LODBudgetConfig } from './LODSystem';
+import { StationLayer3D } from './StationLayer3D';
+import { TrainAudioEngine } from './TrainAudio';
+import { buildInventoryEntries } from './FinaleConsoleLogic';
+import {
+  STOP_SPEED_EPSILON,
+  getLayer5TransitionController,
+  type CabSimulationSnapshot,
+  type TransitionController,
+} from './TransitionController';
+
+export interface EngineCallbacks {
+  onStateChange: (state: GameState) => void;
+  onTelemetry: (telemetry: PlayerTelemetry) => void;
+  onOrbitalUpdate: (options: ProjectedOrbitalOption[]) => void;
+  onPointerLockChange: (locked: boolean) => void;
+  onAudioChange: (muted: boolean) => void;
+  onStationDoorOpen?: (event: StationDoorEvent) => void;
+  onCabUpdate?: (snapshot: CabSimulationSnapshot) => void;
+  onOpenSurvivalJournal?: () => void;
+  onOpenCabConsole?: () => void;
+}
+
+interface BellowsTransition {
+  active: boolean;
+  fromCar: CarNodeId;
+  toCar: CarNodeId;
+  direction: 1 | -1;
+  elapsed: number;
+  duration: number;
+  swapped: boolean;
+  startX: number;
+  startZ: number;
+}
+
+interface ActivePropPickup {
+  hotspot: BuiltHotspot;
+  itemId: string;
+  startPos: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+}
+
+const FIXED_DT = 1 / 60;
+// Slim 0.20m player collision radius + doorway corner slide-assist so players never snag at any door!
+const PLAYER_RADIUS = 0.2;
+
+export class Train3DEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private state: GameState;
+  private audio = new TrainAudioEngine();
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private pmremGenerator: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget;
+  private isSoftwareGl = false;
+  private budget: LODBudgetConfig;
+
+  private hemiLight: THREE.HemisphereLight;
+  private dirLight: THREE.DirectionalLight;
+  private cabinLightA: THREE.PointLight;
+  private cabinLightB: THREE.PointLight;
+  private cabinLightC: THREE.PointLight;
+  private vestibuleLightRear: THREE.PointLight;
+  private vestibuleLightFront: THREE.PointLight;
+  private accentSpotLight: THREE.PointLight;
+  private baseCabinColor = new THREE.Color(0xffdfa8);
+  private baseDirIntensity = 0.88;
+  private readonly desatColdColor = new THREE.Color(0x7c8a99);
+  private flickerTickCooldown = 0;
+  private wasFlickerDipping = false;
+
+  private exterior: ExteriorParallax3D;
+  private exteriorSpeedMult = 1.0;
+  private stationLayer: StationLayer3D;
+  private stationAnimElapsed = 0;
+  private stationDoorSlide = 0; // 0 = closed, 1 = open
+  private builtCar: BuiltCar3D;
+
+  // Player spatial transform (deterministic fixed-step state)
+  private playerX = -11.0;
+  private playerZ = 0.0;
+  private cameraHeight: number = 1.65;
+  private yaw = -Math.PI / 2;
+  private pitch = 0;
+  private currentSpeed = 0;
+  private currentLane: Car3Lane = 'vestibule';
+  private bobPhase = 0;
+  private footstepAccum = 0;
+  private simTime = 0;
+  private accumulator = 0;
+
+  // Omnidirectional input state
+  private keys = new Set<string>();
+  private isDragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private pointerMovedDist = 0;
+  private isPointerLocked = false;
+  private raycaster = new THREE.Raycaster();
+  private hoveredHotspot: CarHotspotDef | null = null;
+  private lastHoverNdc = new THREE.Vector2(0, 0);
+
+  // Active item pickup animations & strict duplicate-click guard
+  private activePickups: ActivePropPickup[] = [];
+  private collectingHotspotIds = new Set<string>();
+
+  // Seamless Bellows Dolly Transition
+  private transition: BellowsTransition = {
+    active: false,
+    fromCar: 'car_01',
+    toCar: 'car_02',
+    direction: 1,
+    elapsed: 0,
+    duration: 1.85,
+    swapped: false,
+    startX: 0,
+    startZ: 0,
+  };
+
+  // Loop & lifecycle
+  private disposed = false;
+  private rafId: number | null = null;
+  private pollTimer: number | null = null;
+  private lastFrameTime = performance.now();
+  private telemetryAccum = 0;
+  private cabEmitAccum = 0;
+  private orbitalPhase = 0;
+
+  // Layer 5 Locomotive Physics & Strictly Guarded One-Shot Car 3 Transition Controller
+  private cabController: TransitionController = getLayer5TransitionController();
+  private cabSnapshot: CabSimulationSnapshot = this.cabController.getSnapshot();
+
+  private readonly _projVec = new THREE.Vector3();
+  private readonly _camFwd = new THREE.Vector3();
+  private readonly _camRight = new THREE.Vector3();
+  private readonly _camUp = new THREE.Vector3();
+  private readonly _toOpt = new THREE.Vector3();
+  private readonly _worldPos = new THREE.Vector3();
+  private readonly _pickupTarget = new THREE.Vector3();
+  private readonly _rayNdc = new THREE.Vector2();
+  private readonly _tmpColor = new THREE.Color();
+
+  constructor(
+    container: HTMLElement,
+    callbacks: EngineCallbacks,
+    initialCarId: CarNodeId = 'car_05',
+  ) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.state = createInitialGameState(initialCarId);
+
+    const probeCanvas = document.createElement('canvas');
+    const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    let rendererStr = '';
+    if (probeGl) {
+      const dbg = probeGl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        rendererStr = String(probeGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      }
+    }
+    this.isSoftwareGl = /swiftshader|llvmpipe|software|mesa offscreen/i.test(rendererStr);
+    this.budget = createLODBudget(this.isSoftwareGl);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
+    this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    if (!this.isSoftwareGl) {
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+
+    container.innerHTML = '';
+    container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x16222c);
+    this.scene.fog = new THREE.FogExp2(0x18252f, 0.021);
+
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.52;
+
+    const aspect = (container.clientWidth || 1280) / Math.max(1, container.clientHeight || 720);
+    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.08, 190);
+    this.camera.rotation.order = 'YXZ';
+
+    this.hemiLight = new THREE.HemisphereLight(0x5c7c94, 0x1c2820, 0.95);
+    this.scene.add(this.hemiLight);
+
+    this.dirLight = new THREE.DirectionalLight(0xffc78a, 0.88);
+    this.dirLight.position.set(16, 22, 18);
+    this.scene.add(this.dirLight);
+
+    this.cabinLightA = new THREE.PointLight(0xffdca0, 2.5, 16, 1.35);
+    this.cabinLightA.position.set(-7.2, 2.55, 0.0);
+    this.scene.add(this.cabinLightA);
+
+    this.cabinLightB = new THREE.PointLight(0xffdca0, 2.5, 16, 1.35);
+    this.cabinLightB.position.set(0.0, 2.55, 0.0);
+    this.scene.add(this.cabinLightB);
+
+    this.cabinLightC = new THREE.PointLight(0xffdca0, 2.5, 16, 1.35);
+    this.cabinLightC.position.set(7.2, 2.55, 0.0);
+    this.scene.add(this.cabinLightC);
+
+    // Dedicated End-Vestibule Flicker PointLights illuminating the bulkhead square windows & bellows thresholds
+    this.vestibuleLightRear = new THREE.PointLight(0xffd796, 1.85, 8.5, 1.5);
+    this.vestibuleLightRear.position.set(-11.35, 2.55, 0.0);
+    this.scene.add(this.vestibuleLightRear);
+
+    this.vestibuleLightFront = new THREE.PointLight(0xffd796, 1.85, 8.5, 1.5);
+    this.vestibuleLightFront.position.set(11.35, 2.55, 0.0);
+    this.scene.add(this.vestibuleLightFront);
+
+    this.accentSpotLight = new THREE.PointLight(0xf97316, 0, 11, 1.5);
+    this.accentSpotLight.position.set(-5.3, 1.05, 0);
+    this.scene.add(this.accentSpotLight);
+
+    this.exterior = new ExteriorParallax3D();
+    this.scene.add(this.exterior.group);
+
+    this.stationLayer = new StationLayer3D(this.isSoftwareGl);
+    this.scene.add(this.stationLayer.group);
+
+    const startX = initialCarId === 'car_05' ? -3.8 : -11.0;
+    this.builtCar = this.loadCarGeometry(initialCarId, startX, 0.0, -Math.PI / 2);
+
+    this.cabController.setHooks({
+      onDetentSnap: () => this.audio.playDetentSnap(),
+      onLatchClunk: () => this.audio.playLatchClunk(),
+      onPneumaticUnlock: () => this.audio.playPneumaticUnlock(),
+      onBrakePipeHiss: () => this.audio.playBrakePipeHiss(),
+      onCouplerRelease: () => this.audio.playCouplerRelease(),
+      onEmergencyBrake: () => {
+        this.audio.playEmergencyBrake();
+        this.audio.setTrainHalted(true);
+      },
+      onHornStart: () => this.audio.playLocomotiveHorn(),
+      onSandingToggle: (on) => this.audio.playSandingHiss(on),
+      onCar3TransitionSequence: () => {
+        this.teleportToStationDoor('car_03', true);
+      },
+    });
+    this.cabController.syncInventory(buildInventoryEntries(this.state.inventory));
+    this.cabSnapshot = this.cabController.getSnapshot();
+
+    this.bindEvents();
+    this.callbacks.onStateChange(this.state);
+    this.callbacks.onCabUpdate?.(this.cabSnapshot);
+    this.emitTelemetry();
+    this.scheduleNextFrame();
+  }
+
+  public getCabController(): TransitionController {
+    return this.cabController;
+  }
+
+  public jumpToCar5Cab(): void {
+    if (this.state.currentNodeId !== 'car_05') {
+      this.dispatch({ type: 'JUMP_CAR', targetNodeId: 'car_05' });
+    }
+    this.transition.active = false;
+    this.playerX = -3.8;
+    this.playerZ = 0.0;
+    this.cameraHeight = 1.65;
+    this.yaw = -Math.PI / 2;
+    this.pitch = -0.02;
+    this.emitTelemetry();
+  }
+
+  public getState(): GameState {
+    return this.state;
+  }
+
+  public dispatch(action: GameAction): void {
+    const prevCar = this.state.currentNodeId;
+    const prevInvCount = this.state.inventory.length;
+    const prevDecision = this.state.activeDecisionId;
+    const prevHalted = this.state.trainHalted;
+
+    this.state = gameReducer(this.state, action);
+
+    if (action.type === 'RESET_JOURNEY') {
+      this.transition.active = false;
+      this.exteriorSpeedMult = 1.0;
+      this.exterior.setSpeedMultiplier(1.0);
+      this.exterior.setStarboardOccluded(false);
+      this.stationAnimElapsed = 0;
+      this.stationDoorSlide = 0;
+      this.audio.setStationMode(false);
+      this.audio.setTrainHalted(false);
+      this.builtCar = this.loadCarGeometry('car_01', -11.0, 0.0, -Math.PI / 2);
+    }
+
+    if (action.type === 'COLLECT_ITEM' && this.state.inventory.length > prevInvCount) {
+      this.audio.playOrbitalSelect();
+      this.syncCollectedItemMeshes();
+    }
+
+    if (action.type === 'INSPECT_PILLOW') {
+      this.audio.playOrbitalSelect();
+      this.syncCollectedItemMeshes();
+    }
+
+    if (action.type === 'TOGGLE_CABIN_DOOR') {
+      this.audio.playSlidingDoor();
+    }
+
+    if (action.type === 'TOGGLE_VALVE') {
+      const openNow = this.state.car3.valves[action.valveId];
+      this.audio.playValveBurst(openNow);
+      this.audio.setSteamValveLevel(
+        this.state.car3.valvesBledCount,
+        this.state.currentNodeId === 'car_03',
+      );
+      this.syncCar3Visuals();
+    }
+
+    if (action.type === 'ACTIVATE_FINALE_CONSOLE' && this.state.finaleEnding) {
+      if (this.state.trainHalted && !prevHalted) {
+        this.audio.playEmergencyBrake();
+        this.audio.setTrainHalted(true);
+      } else {
+        this.audio.playOrbitalSelect();
+      }
+    }
+
+    if (action.type === 'OPEN_DECISION' && this.state.activeDecisionId && !prevDecision) {
+      this.audio.playOrbitalOpen();
+      this.orbitalPhase = 0;
+    }
+
+    if (action.type === 'SELECT_ORBITAL_OPTION') {
+      this.audio.playOrbitalSelect();
+      this.syncCollectedItemMeshes();
+    }
+
+    if (action.type === 'TRIGGER_STATION_DOOR') {
+      const carKey = this.state.station.activeCarId;
+      const phase = this.state.station.phase;
+      if (carKey && (phase === 'opening' || phase === 'closing')) {
+        this.audio.start();
+        this.stationAnimElapsed = 0;
+        this.audio.playStationPneumaticHiss(phase === 'opening');
+        if (phase === 'opening') {
+          this.audio.setStationMode(true);
+          this.exterior.setStarboardOccluded(true);
+          this.stationLayer.configureForCar(
+            carKey,
+            this.state.station.payphoneSolved[carKey],
+            this.state.hasSprintShoes,
+          );
+        } else {
+          // Ensure player is stepped back inside the vestibule threshold before doors seal
+          const ch = getCarChassis(carKey);
+          if (this.playerZ > ch.halfWidth - 0.35) {
+            this.playerX = 11.2;
+            this.playerZ = ch.halfWidth - 0.55;
+            this.yaw = Math.PI; // Look out across the closing door toward the flickering platform silhouette!
+          }
+        }
+        const stationName = carKey === 'car_02' ? 'Ashen Junction' : 'Cinder Siding';
+        const evt: StationDoorEvent = {
+          carId: carKey,
+          phase,
+          stationName,
+          payphoneSolved: this.state.station.payphoneSolved[carKey],
+          tick: this.state.tick,
+        };
+        this.callbacks.onStationDoorOpen?.(evt);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('train:stationDoorOpen', { detail: evt }));
+        }
+      }
+    }
+
+    if (
+      action.type === 'TRIGGER_CAR3_STATION_STOP' &&
+      this.state.station.hasStoppedAtCar3Station &&
+      this.state.station.phase === 'opening' &&
+      this.state.station.activeCarId === 'car_03'
+    ) {
+      // One-time deceleration brake-screech cue + flush subway side door sliding open
+      this.audio.start();
+      this.stationAnimElapsed = 0;
+      this.audio.playBrakeScreechToHalt();
+      this.audio.setStationMode(true);
+      this.exterior.setStarboardOccluded(true);
+      this.stationLayer.configureForCar(
+        'car_03',
+        this.state.station.payphoneSolved.car_03,
+        this.state.hasSprintShoes,
+      );
+      const evt: StationDoorEvent = {
+        carId: 'car_03',
+        phase: 'opening',
+        stationName: 'Cinder Siding',
+        payphoneSolved: this.state.station.payphoneSolved.car_03,
+        tick: this.state.tick,
+      };
+      this.callbacks.onStationDoorOpen?.(evt);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('train:stationDoorOpen', { detail: evt }));
+      }
+    }
+
+    if (action.type === 'COLLECT_SPRINT_SHOES') {
+      this.audio.playOrbitalSelect();
+      this.stationLayer.setSprintShoesCollected(true);
+    }
+
+    if (action.type === 'INTERACT_STATION_PAYPHONE') {
+      this.audio.playPayphoneChime();
+      this.syncCollectedItemMeshes();
+    }
+
+    if (action.type === 'JUMP_CAR' && this.state.currentNodeId !== prevCar) {
+      this.transition.active = false;
+      this.stationAnimElapsed = 0;
+      this.stationDoorSlide = 0;
+      this.exterior.setStarboardOccluded(false);
+      this.audio.setStationMode(false);
+      const target = this.state.currentNodeId;
+      const spawnX = target === 'car_05' ? -9.2 : -11.0;
+      const spawnZ = target === 'car_04' ? 1.25 : 0.0;
+      this.builtCar = this.loadCarGeometry(target, spawnX, spawnZ, -Math.PI / 2);
+      this.audio.setSteamValveLevel(
+        this.state.car3.valvesBledCount,
+        target === 'car_03',
+      );
+    }
+
+    // Keep Layer 5 Combinatorial Finale Console inventory score strictly synchronized
+    this.cabController.syncInventory(buildInventoryEntries(this.state.inventory));
+    this.cabSnapshot = this.cabController.getSnapshot();
+    this.callbacks.onCabUpdate?.(this.cabSnapshot);
+
+    this.audio.setEntityProximity(this.state.entityProximity);
+    this.audio.setSensoryStrip(this.state.sensoryStripLevel);
+    this.syncDoorIndicator();
+    this.callbacks.onStateChange(this.state);
+    this.emitTelemetry();
+  }
+
+  public togglePause(): void {
+    this.dispatch({ type: 'TOGGLE_PAUSE' });
+  }
+
+  public toggleMute(): void {
+    this.audio.start();
+    const next = !this.audio.getMuted();
+    this.audio.setMuted(next);
+    this.callbacks.onAudioChange(next);
+  }
+
+  public requestPointerLock(): void {
+    this.audio.start();
+    const el = this.renderer.domElement;
+    if (document.pointerLockElement === el) {
+      document.exitPointerLock();
+    } else if (el.requestPointerLock) {
+      try {
+        el.requestPointerLock();
+      } catch {
+        // Drag look stays active in sandboxed iframes
+      }
+    }
+  }
+
+  public teleportCar3Lane(lane: 'catwalk' | 'crawlspace' | 'crossover'): void {
+    if (this.state.currentNodeId !== 'car_03') {
+      this.dispatch({ type: 'JUMP_CAR', targetNodeId: 'car_03' });
+    }
+    this.transition.active = false;
+    if (lane === 'catwalk') {
+      this.playerX = -2.2;
+      this.playerZ = 1.15;
+      this.cameraHeight = 1.8;
+      this.yaw = -Math.PI / 2;
+      this.pitch = -0.06;
+    } else if (lane === 'crawlspace') {
+      this.playerX = -2.2;
+      this.playerZ = -1.12;
+      this.cameraHeight = 0.95;
+      this.yaw = -Math.PI / 2;
+      this.pitch = 0.04;
+    } else {
+      this.playerX = -7.6;
+      this.playerZ = 0.0;
+      this.cameraHeight = 1.65;
+      this.yaw = -Math.PI / 2;
+      this.pitch = -0.04;
+    }
+    this.emitTelemetry();
+  }
+
+  /** Car 4 quick inspection jump (Offset Corridor, Behind Curved Bar, or Under Bunk Bed!) */
+  public teleportCar4Spot(spot: 'corridor' | 'behind_bar' | 'under_berth'): void {
+    if (this.state.currentNodeId !== 'car_04') {
+      this.dispatch({ type: 'JUMP_CAR', targetNodeId: 'car_04' });
+    }
+    this.transition.active = false;
+    if (spot === 'corridor') {
+      this.playerX = -3.8;
+      this.playerZ = 1.35;
+      this.cameraHeight = 1.65;
+      this.yaw = -Math.PI / 2;
+      this.pitch = -0.04;
+    } else if (spot === 'behind_bar') {
+      this.playerX = -7.0;
+      this.playerZ = -1.45;
+      this.cameraHeight = 1.65;
+      this.yaw = 0; // look out across the curved corner bar into the lounge
+      this.pitch = -0.08;
+    } else {
+      this.playerX = 0.9;
+      this.playerZ = -1.35;
+      this.cameraHeight = 0.56;
+      this.yaw = Math.PI; // look out from beneath Cabin 02 lower bunk toward the sliding door
+      this.pitch = 0.04;
+    }
+    this.emitTelemetry();
+  }
+
+  /** Quick jump to Car 2 or Car 3 operational starboard front vestibule side door */
+  public teleportToStationDoor(carId: StationCarId, autoOpen = false): void {
+    if (this.state.currentNodeId !== carId) {
+      this.dispatch({ type: 'JUMP_CAR', targetNodeId: carId });
+    }
+    this.transition.active = false;
+    this.playerX = 11.2;
+    this.playerZ = 0.65;
+    this.cameraHeight = 1.65;
+    this.yaw = Math.PI; // Facing directly toward the operational starboard side door (+Z)
+    this.pitch = -0.02;
+    if (autoOpen && this.state.station.phase === 'closed') {
+      this.dispatch({ type: 'TRIGGER_STATION_DOOR', targetPhase: 'opening' });
+    }
+    this.emitTelemetry();
+  }
+
+  /** Triggers an unbroken diegetic bellows dolly transition between two adjacent cars */
+  public triggerSeamlessTransition(
+    fromCar: CarNodeId,
+    toCar: CarNodeId,
+    forceDebug = false,
+  ): void {
+    if (this.transition.active) return;
+
+    if (this.state.currentNodeId !== fromCar) {
+      this.dispatch({ type: 'JUMP_CAR', targetNodeId: fromCar });
+    }
+
+    const fromIdx = CAR_NODES[fromCar].index;
+    const toIdx = CAR_NODES[toCar].index;
+    const direction: 1 | -1 = toIdx >= fromIdx ? 1 : -1;
+
+    if (!forceDebug && direction === 1) {
+      const check = computeNodeUnlockScore(this.state, fromCar);
+      if (!check.unlocked) {
+        this.dispatch({
+          type: 'SET_MESSAGE',
+          message: `Bulkhead locked — ${check.reason}.`,
+        });
+        return;
+      }
+    }
+
+    this.audio.start();
+    this.audio.playVestibuleTransition();
+
+    const chassis = getCarChassis(fromCar);
+    if (forceDebug) {
+      this.playerX = direction * (chassis.halfLength - 1.45);
+      this.playerZ = 0;
+      this.yaw = direction === 1 ? -Math.PI / 2 : Math.PI / 2;
+      this.pitch = 0;
+    }
+
+    this.transition = {
+      active: true,
+      fromCar,
+      toCar,
+      direction,
+      elapsed: 0,
+      duration: 1.85,
+      swapped: false,
+      startX: this.playerX,
+      startZ: this.playerZ,
+    };
+
+    this.builtCar.bellowsSteamGroup.position.set(
+      direction * (chassis.halfLength + 1.15),
+      1.15,
+      0,
+    );
+    this.builtCar.bellowsSteamGroup.visible = true;
+    this.dispatch({
+      type: 'SET_MESSAGE',
+      message: `Cycling bellows airlock → Car 0${toIdx}: ${CAR_NODES[toCar].name}…`,
+    });
+  }
+
+  private loadCarGeometry(
+    carId: CarNodeId,
+    spawnX: number,
+    spawnZ: number,
+    spawnYaw: number,
+  ): BuiltCar3D {
+    if (this.builtCar) {
+      this.scene.remove(this.builtCar.group);
+      this.builtCar.dispose();
+    }
+
+    const maxAniso = this.isSoftwareGl
+      ? 1
+      : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const built = buildWideBodyCar3D(
+      carId,
+      this.budget,
+      maxAniso,
+      this.state.inventory,
+    );
+    this.scene.add(built.group);
+
+    this.playerX = spawnX;
+    this.playerZ = spawnZ;
+    this.yaw = spawnYaw;
+    this.pitch = -0.03;
+    this.cameraHeight = 1.65;
+
+    const spec = CAR_NODES[carId];
+    const preset = this.exterior.setBiome(spec.biome);
+    this.scene.background = new THREE.Color(preset.skyColor);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(preset.fogColor);
+      this.scene.fog.density = preset.fogDensity;
+    }
+    this.hemiLight.color.setHex(preset.hemiSky);
+    this.hemiLight.groundColor.setHex(preset.hemiGround);
+    this.dirLight.color.setHex(preset.dirColor);
+    this.baseDirIntensity = preset.dirIntensity;
+    this.dirLight.intensity = preset.dirIntensity;
+
+    const cabinTint =
+      carId === 'car_01'
+        ? 0xffdca0
+        : carId === 'car_02'
+          ? 0xffd196
+          : carId === 'car_03'
+            ? 0xffbd7a
+            : carId === 'car_04'
+              ? 0xf5d49c
+              : 0xf2f8ff;
+    this.baseCabinColor.setHex(cabinTint);
+    this.cabinLightA.color.copy(this.baseCabinColor);
+    this.cabinLightB.color.copy(this.baseCabinColor);
+    this.cabinLightC.color.copy(this.baseCabinColor);
+
+    const lightZ = carId === 'car_04' ? 1.15 : 0.0;
+    this.cabinLightA.position.set(-7.2, 2.55, lightZ);
+    this.cabinLightB.position.set(0.0, 2.55, lightZ);
+    this.cabinLightC.position.set(carId === 'car_05' ? 5.8 : 7.2, 2.55, lightZ);
+
+    if (carId === 'car_03') {
+      this.accentSpotLight.color.setHex(0xf97316);
+      this.accentSpotLight.position.set(-5.3, 1.05, 0);
+      this.accentSpotLight.intensity = 2.8;
+    } else if (carId === 'car_02') {
+      // Warm amber bar-back glow lighting up the Corner Bar's marble counter & glass liquor bottles!
+      this.accentSpotLight.color.setHex(0xffb74d);
+      this.accentSpotLight.position.set(7.2, 1.95, -1.1);
+      this.accentSpotLight.intensity = 2.6;
+    } else if (carId === 'car_05') {
+      // Dim moody amber/crimson glow inside the dark conductor cab beyond the forced-open doorway
+      this.accentSpotLight.color.setHex(0xff7d54);
+      this.accentSpotLight.position.set(11.05, 1.48, 0);
+      this.accentSpotLight.distance = 5.2;
+      this.accentSpotLight.intensity = 1.05;
+    } else {
+      this.accentSpotLight.distance = 11;
+      this.accentSpotLight.intensity = 0;
+    }
+
+    this.builtCar = built;
+    this.activePickups = [];
+    this.collectingHotspotIds.clear();
+
+    // Immediately sync Car 4 sliding door visual positions to GameState (Cabin 01 open, Cabins 02–04 closed initially!)
+    if (carId === 'car_04') {
+      (['cabin_01', 'cabin_02', 'cabin_03', 'cabin_04'] as CabinId[]).forEach((cid) => {
+        const rig = built.cabinDoors[cid];
+        if (!rig) return;
+        const pos = this.state.car4.cabinDoors[cid] ? rig.openX : rig.closedX;
+        rig.currentX = pos;
+        rig.doorGroup.position.x = pos;
+      });
+    }
+
+    this.syncCar3Visuals();
+    this.syncDoorIndicator();
+    this.syncCollectedItemMeshes();
+    return built;
+  }
+
+  private syncCollectedItemMeshes(): void {
+    for (const hs of this.builtCar.hotspots) {
+      if (hs.def.kind === 'item' && hs.def.itemId) {
+        const collected = this.state.inventory.includes(hs.def.itemId);
+        const animating = this.collectingHotspotIds.has(hs.def.id);
+        hs.group.visible = !collected || animating;
+        hs.hitMesh.visible = !collected && !animating;
+      } else if (hs.def.kind === 'pillow' && hs.def.cabinId) {
+        const inspected = this.state.car4.inspectedPillows[hs.def.cabinId];
+        hs.group.visible = !inspected;
+      }
+    }
+  }
+
+  private syncCar3Visuals(): void {
+    if (this.builtCar.carId !== 'car_03') return;
+    (['valve_rear', 'valve_mid_lower', 'valve_front'] as ValveId[]).forEach((vid) => {
+      const rig = this.builtCar.valves[vid];
+      if (!rig) return;
+      const open = this.state.car3.valves[vid];
+      rig.plumeGroup.visible = open;
+      rig.gaugeMat.color.setHex(open ? 0x34d399 : 0xf59e0b);
+      rig.gaugeMat.emissive.setHex(open ? 0x34d399 : 0xf59e0b);
+    });
+  }
+
+  private syncDoorIndicator(): void {
+    const check = computeNodeUnlockScore(this.state, this.builtCar.carId);
+    const hex = check.unlocked ? 0x34d399 : 0xf59e0b;
+    this.builtCar.frontDoorIndicatorMat.color.setHex(hex);
+    this.builtCar.frontDoorIndicatorMat.emissive.setHex(hex);
+
+    if (this.builtCar.finaleRig) {
+      const fin = computeFinaleEvaluation(this.state);
+      const cHex = this.state.finaleEnding
+        ? 0x34d399
+        : fin.ready
+          ? 0x38bdf8
+          : 0xf59e0b;
+      this.builtCar.finaleRig.consoleStatusMat.color.setHex(cHex);
+      this.builtCar.finaleRig.consoleStatusMat.emissive.setHex(cHex);
+    }
+  }
+
+  private interactWithHotspot(def: CarHotspotDef): void {
+    this.audio.start();
+    const spec = CAR_NODES[this.state.currentNodeId];
+
+    if (def.kind === 'item' && def.itemId) {
+      // Strictly guard against duplicate clicks / double-collection while pickup animation is in flight
+      if (
+        this.collectingHotspotIds.has(def.id) ||
+        this.state.inventory.includes(def.itemId)
+      ) {
+        return;
+      }
+
+      const builtHs = this.builtCar.hotspots.find((h) => h.def.id === def.id);
+      if (builtHs && builtHs.group.visible) {
+        this.collectingHotspotIds.add(def.id);
+        builtHs.hitMesh.visible = false;
+        this.hoveredHotspot = null;
+        this.audio.playOrbitalSelect();
+        this.activePickups.push({
+          hotspot: builtHs,
+          itemId: def.itemId,
+          startPos: builtHs.group.position.clone(),
+          elapsed: 0,
+          duration: 0.36,
+        });
+        return;
+      }
+
+      this.dispatch({ type: 'COLLECT_ITEM', itemId: def.itemId });
+      return;
+    }
+
+    if (def.kind === 'valve' && def.valveId) {
+      this.dispatch({ type: 'TOGGLE_VALVE', valveId: def.valveId });
+      return;
+    }
+
+    if (def.kind === 'cabin_door' && def.cabinId) {
+      this.dispatch({ type: 'TOGGLE_CABIN_DOOR', cabinId: def.cabinId });
+      return;
+    }
+
+    if (def.kind === 'pillow' && def.cabinId) {
+      this.dispatch({ type: 'INSPECT_PILLOW', cabinId: def.cabinId });
+      return;
+    }
+
+    if (def.kind === 'finale_console') {
+      this.audio.playOrbitalOpen();
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      this.callbacks.onOpenCabConsole?.();
+      return;
+    }
+
+    if (def.kind === 'decision') {
+      this.dispatch({ type: 'OPEN_DECISION', decisionId: def.decisionId });
+      return;
+    }
+
+    if (def.kind === 'door_front') {
+      if (!spec.nextNodeId) {
+        this.audio.playOrbitalOpen();
+        if (document.pointerLockElement === this.renderer.domElement) {
+          document.exitPointerLock?.();
+        }
+        this.callbacks.onOpenCabConsole?.();
+        return;
+      }
+      this.triggerSeamlessTransition(spec.id, spec.nextNodeId, false);
+      return;
+    }
+
+    if (def.kind === 'station_door') {
+      this.dispatch({ type: 'TRIGGER_STATION_DOOR' });
+      return;
+    }
+
+    if (def.kind === 'station_payphone') {
+      this.dispatch({ type: 'INTERACT_STATION_PAYPHONE' });
+      return;
+    }
+
+    if (def.kind === 'station_sprint_shoes') {
+      this.dispatch({ type: 'COLLECT_SPRINT_SHOES' });
+      return;
+    }
+
+    if (def.kind === 'station_journal') {
+      this.audio.playOrbitalOpen();
+      this.callbacks.onOpenSurvivalJournal?.();
+      return;
+    }
+
+    if (def.kind === 'station_return') {
+      this.dispatch({ type: 'TRIGGER_STATION_DOOR', targetPhase: 'closing' });
+      return;
+    }
+
+    if (def.kind === 'door_rear') {
+      if (!spec.prevNodeId) return;
+      this.triggerSeamlessTransition(spec.id, spec.prevNodeId, true);
+    }
+  }
+
+  private getActiveHotspots(): { def: CarHotspotDef; group: THREE.Group; hitMesh: THREE.Mesh }[] {
+    if (this.state.station.phase === 'active') {
+      return [...this.builtCar.hotspots, ...this.stationLayer.hotspots];
+    }
+    return this.builtCar.hotspots;
+  }
+
+  private findProximityHotspot(): CarHotspotDef | null {
+    let best: CarHotspotDef | null = null;
+    let bestDist = 2.85;
+    for (const hs of this.getActiveHotspots()) {
+      if (!hs.group.visible || this.collectingHotspotIds.has(hs.def.id)) continue;
+      const dx = hs.def.position[0] - this.playerX;
+      const dz = hs.def.position[2] - this.playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = hs.def;
+      }
+    }
+    return best;
+  }
+
+  private raycastHotspot(ndcX: number, ndcY: number, maxDistance: number): CarHotspotDef | null {
+    const allHotspots = this.getActiveHotspots();
+    const targets: THREE.Object3D[] = [];
+    for (const hs of allHotspots) {
+      if (
+        hs.group.visible &&
+        hs.hitMesh.visible &&
+        !this.collectingHotspotIds.has(hs.def.id)
+      ) {
+        targets.push(hs.hitMesh);
+      }
+    }
+    if (targets.length === 0) return null;
+
+    this._rayNdc.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this._rayNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(targets, false);
+    if (hits.length === 0 || hits[0].distance > maxDistance) return null;
+    const hitId = hits[0].object.userData.hotspotId as string | undefined;
+    if (!hitId) return null;
+    const found = allHotspots.find((h) => h.def.id === hitId);
+    return found ? found.def : null;
+  }
+
+  private bindEvents(): void {
+    const canvas = this.renderer.domElement;
+
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('dblclick', this.onDoubleClick);
+  }
+
+  private onResize = (): void => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private onPointerLockChange = (): void => {
+    this.isPointerLocked = document.pointerLockElement === this.renderer.domElement;
+    this.callbacks.onPointerLockChange(this.isPointerLocked);
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    this.audio.start();
+    this.isDragging = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.pointerMovedDist = 0;
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.lastHoverNdc.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+    }
+
+    if (this.isPointerLocked) {
+      this.yaw -= e.movementX * 0.0024;
+      this.pitch = Math.max(
+        -Math.PI * 0.42,
+        Math.min(Math.PI * 0.42, this.pitch - e.movementY * 0.0022),
+      );
+      return;
+    }
+
+    if (this.isDragging) {
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.pointerMovedDist += Math.hypot(dx, dy);
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.yaw -= dx * 0.0046;
+      this.pitch = Math.max(
+        -Math.PI * 0.42,
+        Math.min(Math.PI * 0.42, this.pitch - dy * 0.0038),
+      );
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    const wasClick = this.isDragging && this.pointerMovedDist < 6;
+    this.isDragging = false;
+    if (
+      !wasClick ||
+      this.state.paused ||
+      this.transition.active ||
+      this.state.activeDecisionId
+    ) {
+      return;
+    }
+    // Single-click pickup on collectible 3D props (works seamlessly alongside [E] and double-click)
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = this.isPointerLocked
+      ? 0
+      : ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = this.isPointerLocked
+      ? 0
+      : -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+
+    const hit = this.raycastHotspot(ndcX, ndcY, 5.2);
+    if (hit && hit.kind === 'item') {
+      this.interactWithHotspot(hit);
+    }
+  };
+
+  private onDoubleClick = (e: MouseEvent): void => {
+    if (this.state.paused || this.transition.active) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = this.isPointerLocked
+      ? 0
+      : ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = this.isPointerLocked
+      ? 0
+      : -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+
+    const hit = this.raycastHotspot(ndcX, ndcY, 8.5);
+    if (hit) {
+      this.interactWithHotspot(hit);
+    } else {
+      const prox = this.findProximityHotspot();
+      if (prox) this.interactWithHotspot(prox);
+    }
+  };
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    const code = e.code;
+    this.keys.add(code);
+
+    if (code === 'KeyE') {
+      if (this.state.paused || this.transition.active) return;
+      const aimed = this.raycastHotspot(0, 0, 5.2);
+      const prox = aimed ?? this.hoveredHotspot ?? this.findProximityHotspot();
+      if (prox) {
+        this.interactWithHotspot(prox);
+      }
+    } else if (code === 'Space') {
+      e.preventDefault();
+      if (this.state.paused) return;
+      if (this.state.activeDecisionId) {
+        this.dispatch({ type: 'DISMISS_DECISION' });
+      } else {
+        this.dispatch({ type: 'OPEN_DECISION' });
+      }
+    } else if (code === 'Escape') {
+      if (this.state.activeDecisionId) {
+        this.dispatch({ type: 'DISMISS_DECISION' });
+      }
+    } else if (code === 'KeyP') {
+      this.togglePause();
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  // ===========================================================================
+  // DETERMINISTIC FIXED-TIMESTEP SIMULATION STEP (dt = 1/60s)
+  // ===========================================================================
+  private stepFixed(dt: number): void {
+    this.simTime += dt;
+
+    // Step Layer 5 Car 5 Engine Cab physics, spring-damped needles & guarded one-shot Car 3 transition
+    const inCar5 = this.state.currentNodeId === 'car_05';
+    const cabTransitionInFlight =
+      this.cabSnapshot.transitionState === 'TRIGGERED' ||
+      this.cabSnapshot.transitionVisualStage !== 'NONE';
+    if (inCar5 || cabTransitionInFlight) {
+      this.cabSnapshot = this.cabController.step(dt, this.simTime * 1000);
+    }
+
+    // Smooth deceleration of exterior optical-flow parallax (driven live by Car 5 cab speed when in Car 5!)
+    const stationStopped = this.state.station.phase !== 'closed';
+    if (inCar5) {
+      this.exteriorSpeedMult = Math.max(0, this.cabSnapshot.currentSpeed / 76);
+      this.audio.setTrainHalted(this.cabSnapshot.currentSpeed <= STOP_SPEED_EPSILON);
+    } else {
+      const targetSpeedMult =
+        this.state.trainHalted || stationStopped ? 0.0 : 1.0;
+      const decelRate = stationStopped ? 1.85 : 0.9;
+      this.exteriorSpeedMult +=
+        (targetSpeedMult - this.exteriorSpeedMult) * Math.min(1, decelRate * dt);
+    }
+    this.exterior.setSpeedMultiplier(this.exteriorSpeedMult);
+
+    // Advance Car 2 / Car 3 Additive Station Layer Door Cycle
+    this.stepStationSequence(dt);
+
+    if (this.transition.active) {
+      this.exterior.update(dt, 0);
+      this.stepBellowsTransition(dt);
+      this.updateVisualAnimations(dt);
+      return;
+    }
+
+    const chassis = getCarChassis(this.state.currentNodeId);
+
+    // Check if player is inside any Car 4 crawlable under-berth hiding zone!
+    let insideUnderBerth = false;
+    if (this.state.currentNodeId === 'car_04') {
+      for (const zBox of this.builtCar.underBerthZones) {
+        if (
+          this.playerX >= zBox.minX &&
+          this.playerX <= zBox.maxX &&
+          this.playerZ >= zBox.minZ &&
+          this.playerZ <= zBox.maxZ
+        ) {
+          insideUnderBerth = true;
+          break;
+        }
+      }
+    }
+
+    // Determine active spatial lane
+    let lane: Car3Lane = 'crossover';
+    if (this.playerZ > chassis.halfWidth) {
+      lane = 'station_platform';
+    } else if (insideUnderBerth) {
+      lane = 'under_berth';
+    } else if (Math.abs(this.playerX) >= chassis.cabinHalfLength) {
+      lane = 'vestibule';
+    } else if (this.state.currentNodeId === 'car_03') {
+      if (this.playerX > -6.0 && this.playerX < 6.0 && this.playerZ > 0.62) {
+        lane = 'catwalk';
+      } else if (this.playerX > -5.6 && this.playerX < 5.6 && this.playerZ < -0.62) {
+        lane = 'crawlspace';
+      } else {
+        lane = 'crossover';
+      }
+    }
+    this.currentLane = lane;
+
+    // Manual crouch toggle (hold C) or automatic crawlspace/under-bed eye height!
+    const manualCrouch = this.keys.has('KeyC');
+    const targetEyeY =
+      lane === 'under_berth'
+        ? chassis.eyeHeightUnderBerth
+        : lane === 'crawlspace' || manualCrouch
+          ? chassis.eyeHeightCrawlspace
+          : lane === 'catwalk'
+            ? chassis.eyeHeightCatwalk
+            : chassis.eyeHeightStanding;
+
+    this.cameraHeight += (targetEyeY - this.cameraHeight) * Math.min(1, 9.5 * dt);
+    this.audio.setCrawlspaceMuffle(
+      lane === 'crawlspace' || lane === 'under_berth',
+    );
+
+    // Movement velocity (Shift sprint along unobstructed wide-body corridors!)
+    let moveFwd = 0;
+    let moveRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveFwd += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveFwd -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveRight -= 1;
+
+    const sprinting =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
+      lane !== 'crawlspace' &&
+      lane !== 'under_berth';
+
+    const baseMoveSpeed =
+      lane === 'under_berth'
+        ? 1.4
+        : lane === 'crawlspace'
+          ? 1.75
+          : lane === 'catwalk'
+            ? 3.7
+            : 2.95;
+    const sprintShoesMultiplier = this.state.hasSprintShoes ? 2.0 : 1.0;
+    const moveSpeed =
+      (sprinting ? baseMoveSpeed * 1.45 : baseMoveSpeed) * sprintShoesMultiplier;
+    let movedDist = 0;
+    let movedDeltaX = 0;
+
+    if (moveFwd !== 0 || moveRight !== 0) {
+      const len = Math.hypot(moveFwd, moveRight);
+      const nf = moveFwd / len;
+      const nr = moveRight / len;
+
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+
+      const dx = (fwdX * nf + rightX * nr) * moveSpeed * dt;
+      const dz = (fwdZ * nf + rightZ * nr) * moveSpeed * dt;
+
+      const prevX = this.playerX;
+      const prevZ = this.playerZ;
+      this.resolveMove(this.playerX + dx, this.playerZ + dz, chassis);
+      movedDeltaX = this.playerX - prevX;
+      movedDist = Math.hypot(movedDeltaX, this.playerZ - prevZ);
+      this.currentSpeed = movedDist / dt;
+    } else {
+      this.currentSpeed = 0;
+    }
+
+    // One-shot Car 3 lateral exit door auto-stop trigger:
+    // When Car 4 access is unlocked for the first time and player nears forward end of Car 3 (X >= 8.0),
+    // play brake-screech deceleration cue and slide the flush subway side door open once!
+    if (
+      this.state.currentNodeId === 'car_03' &&
+      !this.state.station.hasStoppedAtCar3Station &&
+      this.playerX >= 8.0 &&
+      computeNodeUnlockScore(this.state, 'car_03').unlocked
+    ) {
+      this.dispatch({ type: 'TRIGGER_CAR3_STATION_STOP' });
+    }
+
+    // Walking straight ahead into the forward bulkhead in Car 3 continues seamlessly into Car 4!
+    if (
+      this.state.currentNodeId === 'car_03' &&
+      !this.transition.active &&
+      this.playerX >= chassis.halfLength - 0.52 &&
+      Math.abs(this.playerZ) <= 0.95 &&
+      computeNodeUnlockScore(this.state, 'car_03').unlocked
+    ) {
+      this.audio.setStationMode(false);
+      this.exterior.setStarboardOccluded(false);
+      this.triggerSeamlessTransition('car_03', 'car_04', false);
+    }
+
+    // Lock optical-flow exterior UV parallax 1:1 with player movement along X (zero train mesh translation!)
+    this.exterior.update(dt, movedDeltaX);
+
+    if (this.currentSpeed > 0.25) {
+      this.bobPhase +=
+        dt *
+        (lane === 'catwalk'
+          ? 10.5
+          : lane === 'crawlspace' || lane === 'under_berth'
+            ? 6.0
+            : sprinting
+              ? 11.5
+              : 8.5);
+      this.footstepAccum += movedDist;
+      const stride =
+        lane === 'crawlspace' || lane === 'under_berth' ? 0.9 : 1.35;
+      if (this.footstepAccum >= stride) {
+        this.footstepAccum -= stride;
+        this.audio.playFootstep(
+          lane === 'catwalk'
+            ? 'catwalk'
+            : lane === 'crawlspace' || lane === 'under_berth'
+              ? 'crawlspace'
+              : 'standard',
+        );
+      }
+    } else {
+      this.bobPhase = 0;
+    }
+
+    const baseNoise =
+      this.state.currentNodeId === 'car_03'
+        ? 14 + this.state.car3.valvesBledCount * 11
+        : 10;
+    const moveNoise =
+      this.currentSpeed > 0.2
+        ? lane === 'catwalk'
+          ? 56
+          : lane === 'crawlspace' || lane === 'under_berth'
+            ? 6
+            : sprinting
+              ? 44
+              : 24
+        : 0;
+
+    this.state = gameReducer(this.state, {
+      type: 'FIXED_TICK',
+      dt,
+      noiseLevel: baseNoise + moveNoise,
+      lane,
+    });
+
+    this.audio.setSensoryStrip(this.state.sensoryStripLevel);
+    this.updateVisualAnimations(dt);
+  }
+
+  private stepStationSequence(dt: number): void {
+    const phase = this.state.station.phase;
+    const carKey = this.state.station.activeCarId;
+    const openDuration = 1.45;
+    const closeDuration = 1.6;
+
+    let phaseProgress = 0;
+    if (phase === 'opening') {
+      this.stationAnimElapsed += dt;
+      phaseProgress = Math.min(1, this.stationAnimElapsed / openDuration);
+      this.stationDoorSlide = Math.sin(phaseProgress * Math.PI * 0.5);
+      if (phaseProgress >= 1) {
+        this.stationDoorSlide = 1;
+        this.state = gameReducer(this.state, {
+          type: 'SET_STATION_PHASE',
+          phase: 'active',
+        });
+        this.callbacks.onStateChange(this.state);
+      }
+    } else if (phase === 'active') {
+      this.stationDoorSlide = 1;
+      phaseProgress = 1;
+    } else if (phase === 'closing') {
+      this.stationAnimElapsed += dt;
+      phaseProgress = Math.min(1, this.stationAnimElapsed / closeDuration);
+      this.stationDoorSlide = 1 - Math.sin(phaseProgress * Math.PI * 0.5);
+      if (phaseProgress >= 1) {
+        this.stationDoorSlide = 0;
+        this.exterior.setStarboardOccluded(false);
+        this.audio.setStationMode(false);
+        this.state = gameReducer(this.state, {
+          type: 'SET_STATION_PHASE',
+          phase: 'closed',
+        });
+        this.callbacks.onStateChange(this.state);
+      }
+    } else {
+      this.stationDoorSlide = 0;
+    }
+
+    // Slide Car 2 / Car 3 exterior pneumatic door leaf along its exterior track pocket (X = 11.2 -> 9.65)
+    if (this.builtCar.stationSideDoorPanel) {
+      this.builtCar.stationSideDoorPanel.position.x =
+        11.2 - this.stationDoorSlide * 1.55;
+    }
+    if (this.builtCar.stationDoorIndicatorMat) {
+      const isCar3 = this.builtCar.carId === 'car_03';
+      const indHex = isCar3
+        ? phase === 'closed'
+          ? 0x7f1d1d
+          : 0x334155
+        : phase === 'active'
+          ? 0xfbbf24
+          : phase === 'opening' || phase === 'closing'
+            ? 0xf97316
+            : 0x34d399;
+      this.builtCar.stationDoorIndicatorMat.color.setHex(indHex);
+      this.builtCar.stationDoorIndicatorMat.emissive.setHex(indHex);
+      this.builtCar.stationDoorIndicatorMat.emissiveIntensity =
+        isCar3 && phase !== 'closed' ? 0.15 : isCar3 ? 0.45 : 1.35;
+    }
+
+    const solved = carKey ? this.state.station.payphoneSolved[carKey] : false;
+    const ch = getCarChassis(this.state.currentNodeId);
+    const playerOnPlatform = this.playerZ > ch.halfWidth + 0.08;
+    this.stationLayer.update(
+      dt,
+      this.state.station.phase,
+      phaseProgress,
+      solved,
+      playerOnPlatform,
+    );
+  }
+
+  /**
+   * Snag-Free Doorway Collision Resolver with Corner Slide-Assist:
+   * - Respects dynamic open/closed Car 4 sliding cabin doors
+   * - Opens a seamless walk-through portal at X = 10.6..11.8 onto the Additive Station Platform when Car 2 / Car 3 door is active!
+   * - Gently slides players around thin door jamb corners so you NEVER get stuck at a doorway!
+   */
+  private resolveMove(
+    nextX: number,
+    nextZ: number,
+    chassis: ReturnType<typeof getCarChassis>,
+  ): void {
+    const stationOpen =
+      this.state.station.phase === 'active' &&
+      (this.state.currentNodeId === 'car_02' || this.state.currentNodeId === 'car_03');
+
+    const maxXTrain = chassis.halfLength - 0.34;
+    const maxZTrain = chassis.halfWidth - 0.28;
+
+    // When on the Additive Station Platform (Z > halfWidth - 0.25) or stepping through the open side doorway (X = 10.6..11.8):
+    if (stationOpen && (this.playerZ > maxZTrain || nextZ > maxZTrain)) {
+      const inPortalBand = nextX >= 10.62 && nextX <= 11.78;
+      const alreadyOnPlatform = this.playerZ > chassis.halfWidth + 0.1;
+
+      if (alreadyOnPlatform || inPortalBand) {
+        // Clamp cleanly inside the stone-tiled Station Platform (X: 5.0..17.4, Z: 2.15..9.55), allowing return through X=10.62..11.78!
+        let px = Math.max(5.0, Math.min(17.4, nextX));
+        let pz = Math.max(-maxZTrain, Math.min(9.55, nextZ));
+        // Prevent walking off the train curb outside the open 1.16m doorway span
+        if (pz < chassis.halfWidth + 0.22 && (px < 10.62 || px > 11.78)) {
+          if (alreadyOnPlatform) {
+            pz = chassis.halfWidth + 0.22;
+          } else {
+            px = Math.max(10.62, Math.min(11.78, px));
+          }
+        }
+        // Keep clear of the 3D payphone booth (13.6, 8.15), shoes bench (8.4, 6.4), and journal table (7.2, 8.35)
+        const hitPhone =
+          px + PLAYER_RADIUS > 13.12 &&
+          px - PLAYER_RADIUS < 14.08 &&
+          pz + PLAYER_RADIUS > 7.72 &&
+          pz - PLAYER_RADIUS < 8.58;
+        const hitBench =
+          px + PLAYER_RADIUS > 7.5 &&
+          px - PLAYER_RADIUS < 9.3 &&
+          pz + PLAYER_RADIUS > 6.08 &&
+          pz - PLAYER_RADIUS < 6.72;
+        const hitJournalTable =
+          px + PLAYER_RADIUS > 6.5 &&
+          px - PLAYER_RADIUS < 7.9 &&
+          pz + PLAYER_RADIUS > 7.98 &&
+          pz - PLAYER_RADIUS < 8.72;
+        if (!hitPhone && !hitBench && !hitJournalTable) {
+          this.playerX = px;
+          this.playerZ = pz;
+        }
+        return;
+      }
+    }
+
+    const maxX = maxXTrain;
+    const maxZ = maxZTrain;
+    const cx = Math.max(-maxX, Math.min(maxX, nextX));
+    const cz = Math.max(-maxZ, Math.min(maxZ, nextZ));
+
+    const findBlockingBox = (x: number, z: number) => {
+      for (const box of this.builtCar.colliders) {
+        if (box.cabinDoorId && this.state.car4.cabinDoors[box.cabinDoorId]) {
+          continue; // Open sliding door does not block!
+        }
+        if (
+          x + PLAYER_RADIUS > box.minX &&
+          x - PLAYER_RADIUS < box.maxX &&
+          z + PLAYER_RADIUS > box.minZ &&
+          z - PLAYER_RADIUS < box.maxZ
+        ) {
+          return box;
+        }
+      }
+      return null;
+    };
+
+    // Resolve X axis with gentle doorway jamb slide-assist along Z
+    const hitX = findBlockingBox(cx, this.playerZ);
+    if (!hitX) {
+      this.playerX = cx;
+    } else {
+      const distToMinZ = Math.abs(this.playerZ - hitX.minZ);
+      const distToMaxZ = Math.abs(this.playerZ - hitX.maxZ);
+      const nudge = 0.045;
+      if (distToMinZ < 0.28 && !findBlockingBox(cx, this.playerZ - nudge)) {
+        this.playerZ = Math.max(-maxZ, this.playerZ - nudge);
+        this.playerX = cx;
+      } else if (distToMaxZ < 0.28 && !findBlockingBox(cx, this.playerZ + nudge)) {
+        this.playerZ = Math.min(maxZ, this.playerZ + nudge);
+        this.playerX = cx;
+      }
+    }
+
+    // Resolve Z axis with gentle cabin doorway slide-assist along X
+    const hitZ = findBlockingBox(this.playerX, cz);
+    if (!hitZ) {
+      this.playerZ = cz;
+    } else {
+      const distToMinX = Math.abs(this.playerX - hitZ.minX);
+      const distToMaxX = Math.abs(this.playerX - hitZ.maxX);
+      const nudge = 0.045;
+      if (distToMinX < 0.28 && !findBlockingBox(this.playerX - nudge, cz)) {
+        this.playerX = Math.max(-maxX, this.playerX - nudge);
+        this.playerZ = cz;
+      } else if (distToMaxX < 0.28 && !findBlockingBox(this.playerX + nudge, cz)) {
+        this.playerX = Math.min(maxX, this.playerX + nudge);
+        this.playerZ = cz;
+      }
+    }
+  }
+
+  private stepBellowsTransition(dt: number): void {
+    const tr = this.transition;
+    tr.elapsed += dt;
+    const p = Math.min(1, tr.elapsed / tr.duration);
+    const chassis = getCarChassis(tr.fromCar);
+    const dir = tr.direction;
+
+    const doorOpen = Math.sin(Math.min(1, p * 2.2) * Math.PI * 0.5) * 1.15;
+    if (dir === 1 && this.builtCar.frontDoorPanel) {
+      this.builtCar.frontDoorPanel.position.z = tr.swapped ? 0 : doorOpen;
+    } else if (dir === -1) {
+      this.builtCar.rearDoorPanel.position.z = tr.swapped ? 0 : doorOpen;
+    }
+
+    if (!tr.swapped && p < 0.52) {
+      const localT = p / 0.52;
+      const targetX = dir * (chassis.halfLength + chassis.bellowsLength * 0.65);
+      this.playerX = tr.startX + (targetX - tr.startX) * localT;
+      this.playerZ = tr.startZ * (1 - localT);
+    } else if (!tr.swapped && p >= 0.52) {
+      tr.swapped = true;
+      this.state = gameReducer(this.state, {
+        type: 'COMPLETE_TRANSITION',
+        targetNodeId: tr.toCar,
+      });
+      const nextChassis = getCarChassis(tr.toCar);
+      const entryX = -dir * (nextChassis.halfLength + nextChassis.bellowsLength * 0.55);
+      const preserveYaw = this.yaw;
+      const preservePitch = this.pitch;
+      this.builtCar = this.loadCarGeometry(tr.toCar, entryX, 0, preserveYaw);
+      this.pitch = preservePitch;
+      this.builtCar.bellowsSteamGroup.position.set(
+        -dir * (nextChassis.halfLength + 0.6),
+        1.15,
+        0,
+      );
+      this.builtCar.bellowsSteamGroup.visible = true;
+      this.audio.setSteamValveLevel(
+        this.state.car3.valvesBledCount,
+        tr.toCar === 'car_03',
+      );
+      this.callbacks.onStateChange(this.state);
+    } else {
+      const localT = (p - 0.52) / 0.48;
+      const nextChassis = getCarChassis(tr.toCar);
+      const entryX = -dir * (nextChassis.halfLength + nextChassis.bellowsLength * 0.55);
+      const destX = -dir * (nextChassis.halfLength - 1.55);
+      const destZ = tr.toCar === 'car_04' ? 1.15 : 0;
+      const ease = 1 - Math.pow(1 - localT, 2);
+      this.playerX = entryX + (destX - entryX) * ease;
+      this.playerZ = destZ * ease;
+      const exitDoor = (1 - ease) * 1.15;
+      if (dir === 1) {
+        this.builtCar.rearDoorPanel.position.z = exitDoor;
+      } else if (this.builtCar.frontDoorPanel) {
+        this.builtCar.frontDoorPanel.position.z = exitDoor;
+      }
+    }
+
+    this.animateSteamPuffs(this.builtCar.bellowsSteamPuffs, dt, 1.0);
+
+    if (p >= 1) {
+      this.builtCar.bellowsSteamGroup.visible = false;
+      if (this.builtCar.frontDoorPanel) this.builtCar.frontDoorPanel.position.z = 0;
+      this.builtCar.rearDoorPanel.position.z = 0;
+      tr.active = false;
+      this.emitTelemetry();
+    }
+  }
+
+  private animateSteamPuffs(puffs: SteamPuff[], dt: number, intensity: number): void {
+    for (const puff of puffs) {
+      puff.phase = (puff.phase + dt * puff.speed) % 1;
+      const t = puff.phase;
+      puff.sprite.position.set(
+        puff.driftX * t,
+        t * puff.maxHeight,
+        puff.driftZ * t,
+      );
+      const sc = 0.45 + t * 1.35;
+      puff.sprite.scale.set(sc, sc, 1);
+      puff.sprite.material.opacity = Math.sin(t * Math.PI) * 0.68 * intensity;
+    }
+  }
+
+  private updateVisualAnimations(dt: number): void {
+    // Animate hotspot markers: grounded Car 1 props remain still, Master Key floats/rotates subtly, other markers spin
+    for (const hs of this.builtCar.hotspots) {
+      if (!hs.group.visible || this.collectingHotspotIds.has(hs.def.id)) continue;
+      if (hs.propAnimationMode === 'grounded') continue;
+      if (hs.propAnimationMode === 'floating_key') {
+        const target = hs.propRoot ?? hs.group;
+        target.rotation.y += dt * 0.72;
+        target.position.y = Math.sin(this.simTime * 1.8) * 0.026;
+        continue;
+      }
+      hs.coreMesh.rotation.y += dt * 1.4;
+      hs.ringMesh.rotation.z -= dt * 0.9;
+    }
+
+    // Step active smooth prop pickup animations (lift toward hand/camera, gentle scale-down, despawn & dispatch)
+    if (this.activePickups.length > 0) {
+      this.camera.getWorldDirection(this._camFwd);
+      this._camRight.crossVectors(this._camFwd, this.camera.up).normalize();
+      this._camUp.crossVectors(this._camRight, this._camFwd).normalize();
+      this._pickupTarget
+        .copy(this.camera.position)
+        .addScaledVector(this._camFwd, 0.44)
+        .addScaledVector(this._camRight, 0.2)
+        .addScaledVector(this._camUp, -0.22);
+
+      for (let i = this.activePickups.length - 1; i >= 0; i--) {
+        const p = this.activePickups[i];
+        p.elapsed += dt;
+        const u = Math.min(1, p.elapsed / p.duration);
+        const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+
+        p.hotspot.group.position.lerpVectors(p.startPos, this._pickupTarget, ease);
+        p.hotspot.group.position.y += Math.sin(u * Math.PI) * 0.14;
+        p.hotspot.group.rotation.y += dt * 4.2;
+        const sc = Math.max(0.08, 1 - ease * 0.88);
+        p.hotspot.group.scale.setScalar(sc);
+
+        if (u >= 1) {
+          p.hotspot.group.visible = false;
+          p.hotspot.hitMesh.visible = false;
+          this.collectingHotspotIds.delete(p.hotspot.def.id);
+          this.activePickups.splice(i, 1);
+          this.dispatch({ type: 'COLLECT_ITEM', itemId: p.itemId });
+        }
+      }
+    }
+
+    // Animate Car 3 steam relief valve wheels & plumes
+    if (this.builtCar.carId === 'car_03') {
+      (['valve_rear', 'valve_mid_lower', 'valve_front'] as ValveId[]).forEach((vid) => {
+        const rig = this.builtCar.valves[vid];
+        if (!rig) return;
+        const open = this.state.car3.valves[vid];
+        const targetSpin = open ? Math.PI * 1.5 : 0;
+        rig.currentSpin += (targetSpin - rig.currentSpin) * Math.min(1, 7 * dt);
+        rig.wheelGroup.rotation.z = rig.currentSpin;
+        if (open) {
+          this.animateSteamPuffs(rig.puffs, dt, 1.0);
+        }
+      });
+    }
+
+    // Animate Car 4 sliding sleeper doors smoothly along X
+    if (this.builtCar.carId === 'car_04') {
+      (['cabin_01', 'cabin_02', 'cabin_03', 'cabin_04'] as CabinId[]).forEach((cid) => {
+        const rig = this.builtCar.cabinDoors[cid];
+        if (!rig) return;
+        const targetX = this.state.car4.cabinDoors[cid] ? rig.openX : rig.closedX;
+        rig.currentX += (targetX - rig.currentX) * Math.min(1, 8.5 * dt);
+        rig.doorGroup.position.x = rig.currentX;
+      });
+    }
+
+    // Animate Car 5 Finale Brake & Throttle Levers live from TransitionController!
+    if (this.builtCar.finaleRig) {
+      const rig = this.builtCar.finaleRig;
+      const targetBrake =
+        this.cabSnapshot.finale.brakeEngaged ||
+        this.cabSnapshot.trainBrakeMode === 'EMERGENCY'
+          ? -0.62
+          : this.cabSnapshot.trainBrakeMode === 'SERVICE'
+            ? -0.22
+            : 0.32;
+      rig.currentBrakeAngle += (targetBrake - rig.currentBrakeAngle) * Math.min(1, 5.5 * dt);
+      rig.brakeLeverGroup.rotation.z = rig.currentBrakeAngle;
+      const targetThrottleAngle = 0.42 - (this.cabSnapshot.throttleNotch / 8) * 1.05;
+      rig.throttleLeverGroup.rotation.z +=
+        (targetThrottleAngle - rig.throttleLeverGroup.rotation.z) * Math.min(1, 6.0 * dt);
+    }
+
+    // PHYSIOLOGICAL HORROR RAMP + TRAIN-HORROR BALLAST FLICKER LIGHTING CONTROLLER
+    // Inspired by Shinkansen 0, Resident Evil 0 & Platform 8: asynchronous vestibule/corridor voltage stutters & micro-blackout blinks
+    const strip = this.state.sensoryStripLevel;
+    const t = this.simTime;
+
+    // Deterministic horror ballast wave generator: steady hum punctuated by stuttering dips & ~140ms micro-blackouts
+    const computeHorrorFlicker = (time: number, phaseOffset: number, intensityBias: number): number => {
+      const u = time + phaseOffset;
+      const cycle = u % 7.4;
+      // Fast filament stutter burst in two narrow irregular windows per 7.4s cycle
+      let dip = 0;
+      if (cycle > 1.85 && cycle < 2.42) {
+        const pulse = Math.sin(u * 47.0) * Math.cos(u * 29.0);
+        dip = pulse > 0.15 ? 0.78 : 0.18;
+      } else if (cycle > 5.12 && cycle < 5.29) {
+        // Brief ~170ms eerie near-blackout blink
+        dip = 0.92;
+      } else if (cycle > 5.38 && cycle < 5.52) {
+        // Double-blink aftershock
+        dip = 0.72;
+      }
+      // Subtle low-amplitude rail-vibration voltage jitter
+      const microSag = Math.pow(Math.sin(u * 13.7) * 0.5 + 0.5, 8) * 0.22;
+      const totalDrop = Math.min(0.95, (dip + microSag) * intensityBias);
+      return Math.max(0.06, 1.0 - totalDrop);
+    };
+
+    const isCar4 = this.builtCar.carId === 'car_04';
+    const isCar5 = this.builtCar.carId === 'car_05';
+    const dimmerScale = 1.0;
+
+    // Vestibule sections, Car 4 sleeper corridor & Car 5 subway fluorescent LEDs exhibit atmospheric horror flicker!
+    const vestibuleBias = Math.min(1.15, 0.78 + strip * 0.45);
+    const rearVestibuleFlicker = computeHorrorFlicker(t, 0.4, vestibuleBias);
+    const frontVestibuleFlicker = computeHorrorFlicker(t, 3.65, vestibuleBias);
+    const subwayFluorescentFlicker = computeHorrorFlicker(t, 2.35, 0.56 + strip * 0.25);
+    const corridorFlicker = isCar4
+      ? computeHorrorFlicker(t, 1.9, Math.min(1.1, 0.72 + strip * 0.4))
+      : isCar5
+        ? subwayFluorescentFlicker
+        : strip > 0.35
+          ? 1.0 - Math.pow(Math.sin(t * 19.0) * 0.5 + 0.5, 6) * 0.24 * strip
+          : 1.0;
+
+    this._tmpColor.copy(this.baseCabinColor).lerp(this.desatColdColor, isCar5 ? strip * 0.25 : strip * 0.78);
+    // In Car 5, keep broad fill lights near zero so narrow overhead fluorescent spots light the corridor while side alcoves plunge into deep darkness!
+    const baseCabinIntensity = isCar5
+      ? 0.22 * (1 - strip * 0.25)
+      : 2.55 * (1 - strip * 0.66) * dimmerScale;
+    this.cabinLightA.color.copy(this._tmpColor);
+    this.cabinLightB.color.copy(this._tmpColor);
+    this.cabinLightC.color.copy(this._tmpColor);
+    this.cabinLightA.intensity = baseCabinIntensity * (isCar4 || isCar5 ? 0.96 : corridorFlicker);
+    this.cabinLightB.intensity = baseCabinIntensity * corridorFlicker;
+    this.cabinLightC.intensity = baseCabinIntensity * (isCar4 || isCar5 ? computeHorrorFlicker(t, 5.1, isCar5 ? 0.48 : 0.65 + strip * 0.35) : corridorFlicker);
+
+    this.vestibuleLightRear.color.copy(this._tmpColor);
+    this.vestibuleLightFront.color.copy(this._tmpColor);
+    this.vestibuleLightRear.intensity = (isCar5 ? 0.55 : 2.05) * (1 - strip * 0.42) * rearVestibuleFlicker * dimmerScale;
+    // Keep Car 5's dark conductor cab room (X > 9.2) genuinely dark — zero front ceiling fill light!
+    this.vestibuleLightFront.intensity = isCar5
+      ? 0
+      : 2.05 * (1 - strip * 0.48) * frontVestibuleFlicker * dimmerScale;
+
+    if (isCar5) {
+      // Subtle dim amber/crimson backlit glow over the physical 3D conductor gauges & levers inside the dark cab
+      this.accentSpotLight.intensity = (0.95 + Math.sin(t * 3.1) * 0.12) * this.cabSnapshot.cabDimmer;
+    }
+    this.hemiLight.intensity = (isCar5 ? 0.13 : 0.95) * (1 - strip * (isCar5 ? 0.22 : 0.52));
+    this.dirLight.intensity = isCar5 ? 0.05 : this.baseDirIntensity * (1 - strip * 0.45);
+    this.scene.environmentIntensity = (isCar5 ? 0.14 : 0.56) * (1 - strip * (isCar5 ? 0.2 : 0.5));
+
+    for (const mat of this.builtCar.ceilingLightMats) {
+      mat.emissive.copy(this._tmpColor);
+      mat.emissiveIntensity = (isCar5 ? 1.85 : 1.25 * (1 - strip * 0.72)) * (isCar5 ? 0.94 + corridorFlicker * 0.06 : corridorFlicker) * dimmerScale;
+    }
+
+    // Drive individual vestibule globes, bellows cage bulbs, adjacent-car lamps, and Car 4 bedside lamps
+    this.builtCar.flickerLightMats.forEach((mat, idx) => {
+      const fVal = computeHorrorFlicker(t, idx * 1.37 + 0.5, isCar5 ? 0.68 : vestibuleBias);
+      mat.emissiveIntensity = (isCar5 ? 1.9 : 1.65 * (1 - strip * 0.42)) * fVal * dimmerScale;
+    });
+
+    // CAR 5 SECTIONED SPARKING FLUORESCENTS & DIEGETIC NEON ALCOVE NUMERALS ("10" LEFT / "5" RIGHT)
+    if (isCar5 && this.builtCar.car5HorrorRig) {
+      const rig = this.builtCar.car5HorrorRig;
+      const cabDim = this.cabSnapshot.cabDimmer;
+      rig.sparkCooldown = Math.max(0, rig.sparkCooldown - dt);
+
+      for (let i = 0; i < rig.sections.length; i++) {
+        const sec = rig.sections[i];
+        const secFlicker = computeHorrorFlicker(
+          t,
+          sec.phaseOffset,
+          sec.canSpark ? 0.96 + strip * 0.22 : 0.55 + strip * 0.22,
+        );
+        sec.tubeMat.emissiveIntensity = 2.65 * secFlicker * cabDim;
+        if (sec.spotLight) {
+          // Narrow-beam center corridor pool drops off steeply before the recessed side alcoves
+          sec.spotLight.intensity = 5.6 * secFlicker * cabDim;
+        }
+
+        const arcingNow = sec.canSpark && secFlicker < 0.28;
+        if (arcingNow && !sec.wasArcing && rig.sparkCooldown <= 0) {
+          rig.sparkCooldown = 1.25;
+          rig.sparkLight.position.copy(sec.sparkOrigin);
+          rig.sparkLight.intensity = 8.5;
+          this.audio.playLightFlickerTick(0.95);
+
+          // Spawn deterministic burst of incandescent electrical sparks from failing ballast
+          let spawned = 0;
+          for (let s = 0; s < rig.sparks.length && spawned < 12; s++) {
+            const sp = rig.sparks[s];
+            if (sp.life > 0) continue;
+            const seed = Math.sin((t * 97.3 + s * 13.7 + i * 7.1) * 12.9898) * 43758.5453;
+            const r1 = seed - Math.floor(seed);
+            const r2 = Math.abs(Math.sin(seed * 2.13));
+            const r3 = Math.abs(Math.cos(seed * 3.71));
+            sp.mesh.position.copy(sec.sparkOrigin);
+            sp.vx = (r1 - 0.5) * 2.4;
+            sp.vy = -0.35 - r2 * 1.45;
+            sp.vz = (r3 - 0.5) * 2.2;
+            sp.maxLife = 0.42 + r2 * 0.48;
+            sp.life = sp.maxLife;
+            sp.mesh.scale.setScalar(1.0);
+            sp.mesh.visible = true;
+            spawned++;
+          }
+        }
+        sec.wasArcing = arcingNow;
+      }
+
+      // Decay electric arc flash light
+      if (rig.sparkLight.intensity > 0.01) {
+        rig.sparkLight.intensity = Math.max(0, rig.sparkLight.intensity - dt * 32.0);
+      }
+
+      // Step active falling 3D electrical sparks (zero allocations)
+      for (let s = 0; s < rig.sparks.length; s++) {
+        const sp = rig.sparks[s];
+        if (sp.life <= 0) continue;
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          sp.mesh.visible = false;
+          continue;
+        }
+        sp.vy -= 8.8 * dt;
+        sp.mesh.position.x += sp.vx * dt;
+        sp.mesh.position.y += sp.vy * dt;
+        sp.mesh.position.z += sp.vz * dt;
+        if (sp.mesh.position.y <= 0.025) {
+          sp.mesh.position.y = 0.025;
+          sp.vy = Math.abs(sp.vy) * 0.34;
+          sp.vx *= 0.65;
+          sp.vz *= 0.65;
+        }
+        const frac = sp.life / sp.maxLife;
+        sp.mesh.scale.setScalar(0.35 + frac * 0.95);
+      }
+
+      // Subtle authentic neon ballast hum on left ("10") & right ("5") darkened alcove numerals
+      const neonLeftPulse = 0.94 + Math.sin(t * 24.0) * 0.04 + (Math.sin(t * 4.3) > 0.96 ? -0.18 : 0);
+      const neonRightPulse = 0.94 + Math.cos(t * 21.5) * 0.04 + (Math.cos(t * 3.7) > 0.96 ? -0.16 : 0);
+      rig.neonLeftMat.emissiveIntensity = 3.1 * neonLeftPulse;
+      rig.neonRightMat.emissiveIntensity = 3.1 * neonRightPulse;
+      rig.neonLeftLight.intensity = 1.65 * neonLeftPulse;
+      rig.neonRightLight.intensity = 1.65 * neonRightPulse;
+    }
+
+    // Subtle acoustic electric ballast tick when a sharp flicker blackout happens near the player (vestibules, Car 4 corridor, or Car 5 subway)
+    this.flickerTickCooldown = Math.max(0, this.flickerTickCooldown - dt);
+    const nearRearVestibule = this.playerX < -8.2;
+    const nearFrontVestibule = !isCar5 && this.playerX > 8.2;
+    const activeLocalFlicker = nearRearVestibule
+      ? rearVestibuleFlicker
+      : nearFrontVestibule
+        ? frontVestibuleFlicker
+        : isCar4 || isCar5
+          ? corridorFlicker
+          : 1.0;
+    const isDippingNow = activeLocalFlicker < 0.34;
+    if (isDippingNow && !this.wasFlickerDipping && this.flickerTickCooldown <= 0) {
+      this.audio.playLightFlickerTick(0.65 + strip * 0.35);
+      this.flickerTickCooldown = 0.85;
+    }
+    this.wasFlickerDipping = isDippingNow;
+
+    // Uncanny Train-Horror Adjacent-Car Silhouette: glimpsed briefly through the square bulkhead door window during flicker cycles!
+    this.builtCar.bellowsSilhouettes.forEach((sil, idx) => {
+      const windowCycle = (t + idx * 5.7) % 14.5;
+      // Appears motionless in the adjacent cart's lit corridor for a tense 3.2s window, then vanishes right on a flicker blackout
+      const inSightWindow = windowCycle > 6.0 && windowCycle < 9.2;
+      const flickerGate = idx === 0 ? rearVestibuleFlicker : frontVestibuleFlicker;
+      sil.visible = inSightWindow && flickerGate > 0.28;
+    });
+
+    // Train sway + Car 5 procedural gimbal roll & periodic rail-joint jolts (decay cleanly to 0 at standstill)
+    const swayScale = this.exteriorSpeedMult;
+    const railSwayZ = Math.sin(this.simTime * 2.15) * 0.008 * swayScale;
+    const railRoll = Math.sin(this.simTime * 1.7) * 0.0045 * swayScale;
+    const bellowsRoll = this.transition.active
+      ? Math.sin((this.transition.elapsed / this.transition.duration) * Math.PI * 2) * 0.026
+      : 0;
+    const bobY = this.currentSpeed > 0.25 ? Math.sin(this.bobPhase) * 0.024 : 0;
+
+    const cabJoltY = isCar5 ? this.cabSnapshot.railJoltY : 0;
+    const cabJoltPitch = isCar5 ? this.cabSnapshot.railJoltPitch : 0;
+    const cabGimbalRoll = isCar5 ? this.cabSnapshot.gimbalRollRad : 0;
+
+    this.camera.position.set(
+      this.playerX,
+      this.cameraHeight + bobY + cabJoltY,
+      this.playerZ + railSwayZ,
+    );
+    this.camera.rotation.set(
+      this.pitch + cabJoltPitch,
+      this.yaw,
+      railRoll + bellowsRoll + cabGimbalRoll,
+    );
+
+    if (this.state.activeDecisionId) {
+      this.orbitalPhase += dt * 0.16;
+      this.emitOrbitalProjection();
+    }
+  }
+
+  private emitOrbitalProjection(): void {
+    const dec = this.state.activeDecisionId
+      ? ORBITAL_DECISIONS[this.state.activeDecisionId]
+      : null;
+    if (!dec) {
+      this.callbacks.onOrbitalUpdate([]);
+      return;
+    }
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.getWorldDirection(this._camFwd);
+    this._camRight.crossVectors(this._camFwd, this.camera.up).normalize();
+
+    const projected: ProjectedOrbitalOption[] = dec.options.map((opt) => {
+      const ang = (opt.angleOffsetDeg * Math.PI) / 180 + this.orbitalPhase;
+      const radius = 1.95;
+      this._worldPos.set(
+        this.camera.position.x + Math.cos(ang) * radius,
+        this.camera.position.y + 0.05 + Math.sin(ang * 2) * 0.08,
+        this.camera.position.z - Math.sin(ang) * radius,
+      );
+
+      this._toOpt.subVectors(this._worldPos, this.camera.position).normalize();
+      const dotFwd = this._toOpt.dot(this._camFwd);
+      const dotRight = this._toOpt.dot(this._camRight);
+
+      this._projVec.copy(this._worldPos).project(this.camera);
+      const sx = (this._projVec.x * 0.5 + 0.5) * w;
+      const sy = (-this._projVec.y * 0.5 + 0.5) * h;
+      const visible = dotFwd > 0.25 && sx > 40 && sx < w - 40 && sy > 40 && sy < h - 40;
+      const focus = Math.max(0, Math.min(1, (dotFwd - 0.25) / 0.75));
+
+      return {
+        option: opt,
+        screenX: sx,
+        screenY: sy,
+        visible,
+        scale: 0.86 + focus * 0.18,
+        opacity: 0.45 + focus * 0.55,
+        edgeAngleRad: Math.atan2(-this._toOpt.y, dotRight),
+        isCenterFocused: dotFwd > 0.86,
+      };
+    });
+
+    this.callbacks.onOrbitalUpdate(projected);
+  }
+
+  private emitTelemetry(): void {
+    let heroCount = 0;
+    let midCount = 0;
+    let bgCount = 0;
+    for (const lod of this.builtCar.lodNodes) {
+      lod.update(this.camera);
+      const lvl = lod.getCurrentLevel();
+      if (lvl === 0) heroCount += 1;
+      else if (lvl === 1) midCount += 1;
+      else bgCount += 1;
+    }
+
+    const gazeHit = this.raycastHotspot(0, 0, 5.2);
+    const cursorHit = this.isPointerLocked
+      ? null
+      : this.raycastHotspot(this.lastHoverNdc.x, this.lastHoverNdc.y, 8.5);
+    this.hoveredHotspot = cursorHit ?? gazeHit;
+    const inCar3OpenThreshold =
+      this.state.currentNodeId === 'car_03' &&
+      this.state.station.phase !== 'closed' &&
+      this.playerX >= 9.0 &&
+      this.playerZ <= 1.85;
+    const rawTarget = this.hoveredHotspot ?? this.findProximityHotspot();
+    const activeTarget =
+      inCar3OpenThreshold &&
+      rawTarget &&
+      (rawTarget.kind === 'door_front' || rawTarget.kind === 'station_door')
+        ? null
+        : rawTarget;
+
+    const yawDeg = Math.round((((-this.yaw * 180) / Math.PI) % 360 + 360) % 360);
+    this.callbacks.onTelemetry({
+      x: Math.round(this.playerX * 100) / 100,
+      y: Math.round(this.cameraHeight * 100) / 100,
+      z: Math.round(this.playerZ * 100) / 100,
+      cameraHeight: Math.round(this.cameraHeight * 100) / 100,
+      yawDeg,
+      speed: Math.round(this.currentSpeed * 10) / 10,
+      lane: this.currentLane,
+      activeZoneLabel: resolveActiveZoneLabel(
+        this.state.currentNodeId,
+        this.playerX,
+        this.playerZ,
+        this.currentLane === 'under_berth',
+      ),
+      isTransitioning: this.transition.active,
+      lodStats: {
+        tierLabel: this.budget.tierLabel,
+        heroCount,
+        midCount,
+        bgCount,
+      },
+      nearPrompt: activeTarget
+        ? {
+            id: activeTarget.id,
+            label: activeTarget.label,
+            actionHint: activeTarget.actionHint,
+            kind: activeTarget.kind,
+          }
+        : null,
+    });
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.rafId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private afterDraw(fn: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (gl && typeof gl.fenceSync === 'function') {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) {
+        gl.flush();
+        const poll = () => {
+          if (this.disposed) {
+            gl.deleteSync(sync);
+            return;
+          }
+          if (gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.SIGNALED) {
+            gl.deleteSync(sync);
+            this.pollTimer = window.setTimeout(fn, 80);
+          } else {
+            this.pollTimer = window.setTimeout(poll, 40);
+          }
+        };
+        this.pollTimer = window.setTimeout(poll, 40);
+        return;
+      }
+    }
+    this.pollTimer = window.setTimeout(fn, 100);
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const rawDt = Math.min(0.1, Math.max(0, (now - this.lastFrameTime) / 1000));
+    this.lastFrameTime = now;
+
+    if (!this.state.paused) {
+      this.accumulator += rawDt;
+      while (this.accumulator >= FIXED_DT) {
+        this.stepFixed(FIXED_DT);
+        this.accumulator -= FIXED_DT;
+      }
+    }
+
+    for (const lod of this.builtCar.lodNodes) {
+      lod.update(this.camera);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+
+    this.telemetryAccum += rawDt;
+    if (this.telemetryAccum >= 0.14) {
+      this.telemetryAccum = 0;
+      this.callbacks.onStateChange(this.state);
+      this.emitTelemetry();
+    }
+
+    this.cabEmitAccum += rawDt;
+    if (
+      this.cabEmitAccum >= 0.032 &&
+      (this.state.currentNodeId === 'car_05' ||
+        this.cabSnapshot.transitionVisualStage !== 'NONE')
+    ) {
+      this.cabEmitAccum = 0;
+      this.callbacks.onCabUpdate?.(this.cabSnapshot);
+    }
+
+    this.scheduleNextFrame();
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    this.cabController.cancelPendingTimers();
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.pollTimer !== null) clearTimeout(this.pollTimer);
+
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    canvas.removeEventListener('dblclick', this.onDoubleClick);
+
+    this.audio.dispose();
+    this.builtCar.dispose();
+    this.stationLayer.dispose();
+    this.exterior.dispose();
+    this.envRT.dispose();
+    this.pmremGenerator.dispose();
+    this.renderer.dispose();
+  }
+}

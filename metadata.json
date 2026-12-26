@@ -1,0 +1,6 @@
+{
+  "name": "Nightline 05 — Car 2 Bar & Lounge",
+  "description": "Strict 1-bit Bayer-dithered psychological horror prototype for Car 2 (Bar & Lounge) featuring a pure deterministic state machine, entity thermal shifts, pixel-snapped parallax, and a 3-stage vestibule lock puzzle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
