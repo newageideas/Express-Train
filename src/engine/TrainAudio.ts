@@ -172,13 +172,14 @@ export class TrainAudioEngine {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
 
-    // Deliberate Sensory Strip or Station Dock: duck cabin bogie rumble sharply
+    // Deliberate Sensory Strip, Station Dock, or Creature Close Silence: drop carriage rumble to eerie stillness
+    const deadSilent = this.entityProximity >= 0.72 && !this.trainHalted;
     if (this.rumbleGain) {
       const targetRumble =
-        this.trainHalted || this.inStationMode
-          ? 0.012
-          : Math.max(0.025, 0.36 * (1 - this.sensoryStrip * 0.88));
-      this.rumbleGain.gain.setTargetAtTime(targetRumble, now, 0.32);
+        this.trainHalted || this.inStationMode || deadSilent
+          ? 0.002
+          : Math.max(0.015, 0.36 * (1 - this.sensoryStrip * 0.92));
+      this.rumbleGain.gain.setTargetAtTime(targetRumble, now, deadSilent ? 0.18 : 0.32);
     }
 
     if (this.stationBuzzGain) {
@@ -221,11 +222,12 @@ export class TrainAudioEngine {
         this.clackTimer = window.setTimeout(runCycle, 400);
         return;
       }
-      // Drop rail clatter sharply during physiological sensory strip, station stop, or full train halt
+      // Drop rail clatter completely when creature is very close (>= 0.72), on station platform, or halted
+      const deadSilent = this.entityProximity >= 0.72;
       const railGainScale =
-        this.trainHalted || this.inStationMode
+        this.trainHalted || this.inStationMode || deadSilent
           ? 0
-          : Math.max(0.06, 1 - this.sensoryStrip * 0.92);
+          : Math.max(0.04, 1 - this.sensoryStrip * 0.94);
 
       if (railGainScale > 0.02) {
         const now = this.ctx.currentTime;
@@ -842,6 +844,306 @@ export class TrainAudioEngine {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.35);
+  }
+
+  public playCreatureFootstep(distanceM: number, crossCar: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    const atten = Math.max(0.03, Math.min(1, 1 - distanceM / 30)) * (crossCar ? 0.52 : 1.0);
+    const amp = 0.28 * atten;
+
+    // Heavy dull boot thud traveling through steel floorplates
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(crossCar ? 62 : 84, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.21);
+
+    // Subtle metallic floor scrape (heavily muffled if in adjacent carriage)
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(crossCar ? 240 : 780, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, now);
+    ng.gain.linearRampToValueAtTime(amp * 0.45, now + 0.01);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.masterGain);
+    src.start(now, (this.stepCount * 0.19) % 1.2, 0.14);
+  }
+
+  public playDoorKnock(crossCar = true): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Unsettling three-tap knock against the bulkhead window frame
+    [0, 0.24, 0.5].forEach((offset, idx) => {
+      this.triggerRailHit(now + offset, (crossCar ? 0.18 : 0.28) * (1 - idx * 0.1), 220 + idx * 18);
+    });
+  }
+
+  public playDecoyToss(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Brass railway coin ringing & bouncing twice across the carriage floor
+    [0.14, 0.31, 0.43].forEach((offset, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(2650 - idx * 140, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(1920, now + offset + 0.11);
+      const g = this.ctx.createGain();
+      const peak = 0.09 / (idx + 1);
+      g.gain.setValueAtTime(0.0001, now + offset);
+      g.gain.linearRampToValueAtTime(peak, now + offset + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.12);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.14);
+    });
+  }
+
+  public playCreatureCue(cue: 'hear' | 'spot' | 'windup' | 'strike' | 'retreat'): void {
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+
+    if (cue === 'hear') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(92, now);
+      osc.frequency.exponentialRampToValueAtTime(68, now + 0.45);
+      lp.frequency.setValueAtTime(340, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.09, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    } else if (cue === 'spot') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(118, now);
+      osc.frequency.exponentialRampToValueAtTime(84, now + 0.72);
+      lp.frequency.setValueAtTime(480, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.14, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+    } else if (cue === 'windup') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.65);
+      lp.frequency.setValueAtTime(620, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.18, now + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+    } else if (cue === 'strike') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(95, now);
+      osc.frequency.exponentialRampToValueAtTime(32, now + 0.52);
+      lp.frequency.setValueAtTime(380, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.32, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.6);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(76, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.85);
+      lp.frequency.setValueAtTime(260, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.07, now + 0.1);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+    }
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.95);
+  }
+
+  public playIntercomChime(): void {
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Faint vintage railway PA two-tone pre-chime (slightly detuned for unease)
+    [587.33, 466.16].forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.24);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now + idx * 0.24);
+      g.gain.linearRampToValueAtTime(0.045, now + idx * 0.24 + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.24 + 0.45);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now + idx * 0.24);
+      osc.stop(now + idx * 0.24 + 0.48);
+    });
+  }
+
+  public playPayphoneRing(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Authentic vintage metallic brass-bell station payphone double-ring (20Hz clapper AM)
+    const bursts = [0, 1.35];
+    bursts.forEach((burstStart) => {
+      if (!this.ctx || !this.masterGain) return;
+      const carrierA = this.ctx.createOscillator();
+      const carrierB = this.ctx.createOscillator();
+      carrierA.type = 'triangle';
+      carrierB.type = 'sine';
+      carrierA.frequency.setValueAtTime(1180, now + burstStart);
+      carrierB.frequency.setValueAtTime(1485, now + burstStart);
+
+      const amLfo = this.ctx.createOscillator();
+      amLfo.type = 'square';
+      amLfo.frequency.setValueAtTime(21, now + burstStart);
+      const lfoDepth = this.ctx.createGain();
+      lfoDepth.gain.setValueAtTime(0.045, now + burstStart);
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now + burstStart);
+      env.gain.linearRampToValueAtTime(0.085, now + burstStart + 0.03);
+      env.gain.setValueAtTime(0.08, now + burstStart + 0.72);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + burstStart + 0.85);
+
+      amLfo.connect(lfoDepth);
+      lfoDepth.connect(env.gain);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1350, now + burstStart);
+      bp.Q.setValueAtTime(2.4, now + burstStart);
+
+      carrierA.connect(bp);
+      carrierB.connect(bp);
+      bp.connect(env);
+      env.connect(this.masterGain);
+
+      carrierA.start(now + burstStart);
+      carrierB.start(now + burstStart);
+      amLfo.start(now + burstStart);
+      carrierA.stop(now + burstStart + 0.9);
+      carrierB.stop(now + burstStart + 0.9);
+      amLfo.stop(now + burstStart + 0.9);
+    });
+  }
+
+  public playFlashlightDisrupt(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+
+    // Electrical arc crackle + destabilized creature shriek when blinded by the flashlight
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3200, now);
+    bp.frequency.exponentialRampToValueAtTime(640, now + 0.75);
+    bp.Q.setValueAtTime(3.2, now);
+
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, now);
+    ng.gain.linearRampToValueAtTime(0.28, now + 0.025);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.82);
+
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.masterGain);
+    src.start(now, 0, 0.86);
+
+    const shriek = this.ctx.createOscillator();
+    shriek.type = 'sawtooth';
+    shriek.frequency.setValueAtTime(620, now);
+    shriek.frequency.exponentialRampToValueAtTime(145, now + 0.68);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(0.14, now + 0.04);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.74);
+    shriek.connect(sg);
+    sg.connect(this.masterGain);
+    shriek.start(now);
+    shriek.stop(now + 0.78);
+  }
+
+  public playUnknownCallerStatic(durationSec = 1.6): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1650, now);
+    bp.Q.setValueAtTime(2.6, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.095, now + 0.12);
+    g.gain.setValueAtTime(0.085, now + Math.max(0.2, durationSec - 0.15));
+    g.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + durationSec + 0.05);
+  }
+
+  public playUnnaturalLaugh(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Unsettling warped staccato synthetic laugh cadence followed by hard dead-line cutoff click
+    const syllables = [
+      { t: 0.0, f0: 310, f1: 240, d: 0.14 },
+      { t: 0.18, f0: 365, f1: 260, d: 0.13 },
+      { t: 0.35, f0: 295, f1: 195, d: 0.15 },
+      { t: 0.54, f0: 410, f1: 215, d: 0.16 },
+      { t: 0.74, f0: 255, f1: 130, d: 0.22 },
+    ];
+    syllables.forEach((s) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(s.f0, now + s.t);
+      osc.frequency.exponentialRampToValueAtTime(s.f1, now + s.t + s.d);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(980, now + s.t);
+      bp.Q.setValueAtTime(4.8, now + s.t);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now + s.t);
+      g.gain.linearRampToValueAtTime(0.16, now + s.t + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + s.t + s.d);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now + s.t);
+      osc.stop(now + s.t + s.d + 0.02);
+    });
+
+    // Abrupt line-drop relay click
+    this.triggerRailHit(now + 1.04, 0.26, 2200);
   }
 
   public setEntityProximity(value: number): void {

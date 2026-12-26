@@ -162,6 +162,19 @@ export interface OrbitalDecisionDef {
   options: OrbitalOption[];
 }
 
+export interface NoteEntryDef {
+  id: string;
+  code: string;
+  author: string;
+  locationLabel: string;
+  carId: CarNodeId;
+  body: string;
+  annotation?: string;
+  hasTallyMarks?: boolean;
+  tallyCount?: number;
+  isTimetableCard?: boolean;
+}
+
 export interface CarHotspotDef {
   id: string;
   label: string;
@@ -170,6 +183,7 @@ export interface CarHotspotDef {
   kind:
     | 'item'
     | 'valve'
+    | 'breaker_panel'
     | 'decision'
     | 'door_front'
     | 'door_rear'
@@ -221,6 +235,11 @@ export interface GameState {
   car4: Car4SleeperState;
   station: StationLayerState;
   hasSprintShoes: boolean;
+  visitCounts: Record<CarNodeId, number>;
+  stationExitCount: number;
+  car3BreakerRestored: boolean;
+  unknownCallerHeard: boolean;
+  ajarCabinDoorId: CabinId | null;
   finaleEnding: FinaleEndingId | null;
   trainHalted: boolean;
   journal: DualLayerJournalEntry[];
@@ -265,7 +284,7 @@ export interface ProjectedOrbitalOption {
 
 export type GameAction =
   | { type: 'TOGGLE_PAUSE'; paused?: boolean }
-  | { type: 'FIXED_TICK'; dt: number; noiseLevel: number; lane: Car3Lane }
+  | { type: 'FIXED_TICK'; dt: number; noiseLevel: number; lane: Car3Lane; creatureProximity?: number }
   | { type: 'COLLECT_ITEM'; itemId: string }
   | { type: 'TOGGLE_VALVE'; valveId: ValveId; forceState?: boolean }
   | { type: 'TOGGLE_CABIN_DOOR'; cabinId: CabinId; forceOpen?: boolean }
@@ -273,6 +292,7 @@ export type GameAction =
   | { type: 'ACTIVATE_FINALE_CONSOLE'; forceOverride?: boolean }
   | { type: 'DISMISS_FINALE_OVERLAY' }
   | { type: 'RESET_JOURNEY' }
+  | { type: 'RESTORE_STATE'; state: GameState }
   | { type: 'SET_ENTITY_PROXIMITY'; value: number }
   | { type: 'JUMP_CAR'; targetNodeId: CarNodeId }
   | { type: 'COMPLETE_TRANSITION'; targetNodeId: CarNodeId }
@@ -284,6 +304,10 @@ export type GameAction =
   | { type: 'SET_STATION_PHASE'; phase: 'active' | 'closed' }
   | { type: 'INTERACT_STATION_PAYPHONE' }
   | { type: 'COLLECT_SPRINT_SHOES' }
+  | { type: 'RESTORE_CAR3_BREAKER' }
+  | { type: 'RECORD_STATION_EXIT_STEP' }
+  | { type: 'COMPLETE_UNKNOWN_CALLER'; carId?: StationCarId }
+  | { type: 'SET_AJAR_CABIN_DOOR'; cabinId: CabinId | null }
   | { type: 'SET_MESSAGE'; message: string };
 
 export const BASE_CHASSIS: WideBodyChassisSpec = {
@@ -383,6 +407,18 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
     perceivedDistortion:
       'The monochrome badge portrait is blurred just enough to resemble your own silhouette in the dark coach glass.',
   },
+  passenger_manifest_c1: {
+    id: 'passenger_manifest_c1',
+    carId: 'car_01',
+    label: 'Missing Passenger Manifest',
+    tag: 'item_intel',
+    weight: 20,
+    position: [-6.4, 0.88, 1.08],
+    worldFact:
+      'Leather-bound Car 1 manifest listing four Pullman tickets punched at departure—Seat 04 is crossed out in pencil with the note: "Do not open Car 4 Berth 03 after midnight."',
+    perceivedDistortion:
+      'A fifth signature appears faintly in damp ink at the bottom margin, written from the opposite direction.',
+  },
   oil_lamp_c2: {
     id: 'oil_lamp_c2',
     carId: 'car_02',
@@ -415,9 +451,21 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
     weight: 30,
     position: [5.2, 1.18, -0.58],
     worldFact:
-      'Gilded bar ledger resting on the corner marble counter, documenting Car 2 bulkhead solenoid clearance.',
+      'Gilded bar ledger resting on the corner marble counter, documenting Car 2 bulkhead solenoid clearance and thermal lock threshold (0°C).',
     perceivedDistortion:
       'Frost crystals form across the ink lines faster than you can read the final column.',
+  },
+  gramophone_note_c2: {
+    id: 'gramophone_note_c2',
+    carId: 'car_02',
+    label: 'Brass Gramophone Sleeve (Track 03)',
+    tag: 'item_intel',
+    weight: 15,
+    position: [-1.4, 0.96, -1.06],
+    worldFact:
+      'Optional discovery tucked under the Car 2 lounge table: Track 03 sleeve noting acoustic distraction resonance and Car 2 dial sequence clue [4-7-3].',
+    perceivedDistortion:
+      'Even without a needle, the vinyl grooves faintly hum the rhythm of passing rail joints.',
   },
   pressure_gauge_c3: {
     id: 'pressure_gauge_c3',
@@ -539,6 +587,136 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
       'Lightweight rubber-soled track shoes left beside the Cinder Siding bench. Wearing them doubles walking and sprinting speed (2.0×) across the train.',
     perceivedDistortion:
       'The treads are already coated in dry cinder ash, as if someone sprinted out of Car 4 and dropped them before the doors sealed.',
+  },
+  note_01_passenger: {
+    id: 'note_01_passenger',
+    carId: 'car_01',
+    label: 'Note 01 — Crumpled Seat Slip',
+    tag: 'item_intel',
+    weight: 10,
+    position: [-4.4, 0.36, -1.05],
+    worldFact:
+      'Handwritten passenger note found under a Car 1 velvet booth seat: "If anybody finds this — I left my flashlight. Use it to blind it."',
+    perceivedDistortion:
+      'The graphite pressed so hard into the stationery that the final word tore clean through the paper.',
+  },
+  note_02_conductor: {
+    id: 'note_02_conductor',
+    carId: 'car_02',
+    label: 'Note 02 — Conductor Locker Memo',
+    tag: 'item_intel',
+    weight: 10,
+    position: [-8.6, 1.25, -1.52],
+    worldFact:
+      'Conductor memo taped inside the Car 2 staff locker: "If the lights flicker three times, not twice, but three times. It\'s close. It consumes electricity to hold its form."',
+    perceivedDistortion:
+      'While you hold the paper, the nearest brass sconce dips once—then pauses as if waiting to be counted.',
+  },
+  note_03_maintenance: {
+    id: 'note_03_maintenance',
+    carId: 'car_03',
+    label: 'Note 03 — Breaker Panel Log',
+    tag: 'item_intel',
+    weight: 10,
+    position: [-8.35, 1.18, 1.48],
+    worldFact:
+      'Maintenance worker report taped beside the Car 3 electrical panel: "The power problem isn\'t electrical. I disconnected the whole panel. The knocking continued. It\'s manipulating the molecules."',
+    perceivedDistortion:
+      'The steel conduit beside the page vibrates faintly at a frequency too steady to be the rails.',
+  },
+  note_04_suitcase: {
+    id: 'note_04_suitcase',
+    carId: 'car_04',
+    label: 'Note 04 — Suitcase Slip',
+    tag: 'item_intel',
+    weight: 10,
+    position: [-5.6, 0.44, 1.15],
+    worldFact:
+      'Torn railway slip folded inside an abandoned Car 4 leather suitcase: "Don\'t Exit the Second time?"',
+    perceivedDistortion:
+      'The question mark is traced over three times, as though the writer was no longer sure which exit came first.',
+  },
+  note_05_final: {
+    id: 'note_05_final',
+    carId: 'car_05',
+    label: 'Note 05 — Scratched Final Warning',
+    tag: 'item_intel',
+    weight: 10,
+    position: [8.4, 1.12, -1.35],
+    worldFact:
+      'Note taped beside the Car 5 cab doorway covered in dozens of scratched tally lines: "I\'m adding another line, to remember the times. I\'ve tried to find a way back to society."',
+    perceivedDistortion:
+      'The newest tally mark along the bottom edge is still damp with black ink.',
+  },
+  timetable_card_24: {
+    id: 'timetable_card_24',
+    carId: 'car_04',
+    label: 'Obscured Timetable Card ([__] – [__] – 24)',
+    tag: 'item_intel',
+    weight: 15,
+    position: [6.2, 0.92, 1.48],
+    worldFact:
+      'Punched transit timetable card displaying three code positions: the first two digits are blacked out, leaving [ __ ] — [ __ ] — [ 24 ]. Cross-references Car 5 alcove markings (5, 10) → 5 – 10 – 24.',
+    perceivedDistortion:
+      'Along the back margin someone pressed a telephone receiver symbol beside the three slots.',
+  },
+};
+
+export const NOTE_CATALOG: Record<string, NoteEntryDef> = {
+  note_01_passenger: {
+    id: 'note_01_passenger',
+    code: 'NOTE 01',
+    author: 'A passenger',
+    locationLabel: 'Car 01 · Under a velvet booth seat',
+    carId: 'car_01',
+    body: 'If anybody finds this — I left my flashlight. Use it to blind it.',
+    annotation: 'Press [F] to toggle your flashlight beam and aim directly at the entity.',
+  },
+  note_02_conductor: {
+    id: 'note_02_conductor',
+    code: 'NOTE 02',
+    author: 'A conductor',
+    locationLabel: 'Car 02 · Inside the staff locker',
+    carId: 'car_02',
+    body: "If the lights flicker three times, not twice, but three times. It's close. It consumes electricity to hold its form.",
+    annotation: '1 flicker = line instability · 2 flickers = approaching · 3 flickers = close & dangerous.',
+  },
+  note_03_maintenance: {
+    id: 'note_03_maintenance',
+    code: 'NOTE 03',
+    author: 'A maintenance worker',
+    locationLabel: 'Car 03 · Beside the electrical breaker panel',
+    carId: 'car_03',
+    body: "The power problem isn't electrical. I disconnected the whole panel. The knocking continued. It's manipulating the molecules.",
+    annotation: 'The breaker box sits immediately beside this page.',
+  },
+  note_04_suitcase: {
+    id: 'note_04_suitcase',
+    code: 'NOTE 04',
+    author: 'Someone who knows more',
+    locationLabel: 'Car 04 · Inside an abandoned suitcase',
+    carId: 'car_04',
+    body: "Don't Exit the Second time?",
+  },
+  note_05_final: {
+    id: 'note_05_final',
+    code: 'NOTE 05',
+    author: 'A final warning',
+    locationLabel: 'Car 05 · Near the final door',
+    carId: 'car_05',
+    body: "I'm adding another line, to remember the times. I've tried to find a way back to society.",
+    hasTallyMarks: true,
+    tallyCount: 47,
+  },
+  timetable_card_24: {
+    id: 'timetable_card_24',
+    code: 'TIMETABLE CARD',
+    author: 'Nightline 05 Dispatch',
+    locationLabel: 'Car 04 · Corridor Wall Clip',
+    carId: 'car_04',
+    body: 'EXTERIOR STATION INTERCOM LINE — DIAL SEQUENCE:\n[  ██  ]  —  [  ██  ]  —  [  24  ]',
+    annotation: 'Two numerals were scrawled onto the darkened alcoves ahead in Car 05.',
+    isTimetableCard: true,
   },
 };
 
@@ -865,6 +1043,8 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c1_front_v', kind: 'vestibule', label: 'Front Marble Vestibule', xRange: [10.0, 12.5], zRange: [-1.85, 1.85] },
     ],
     hotspots: [
+      { id: 'hs_c1_manifest', label: 'Inspect Missing Passenger Manifest (+20 intel)', actionHint: 'Click or press [E]', position: [-6.4, 0.88, 1.08], kind: 'item', itemId: 'passenger_manifest_c1' },
+      { id: 'hs_c1_note_01', label: 'Note 01 — Passenger Slip (Under Seat)', actionHint: 'Click or press [E] to Read', position: [-4.4, 0.36, -1.05], kind: 'item', itemId: 'note_01_passenger' },
       { id: 'hs_c1_flashlight', label: 'Pick up Flashlight', actionHint: 'Click or press [E]', position: [-2.26, 0.77, -0.89], kind: 'item', itemId: 'flashlight' },
       { id: 'hs_c1_master_key', label: 'Pick up Master Key', actionHint: 'Click or press [E]', position: [0.8, 0.96, 1.05], kind: 'item', itemId: 'master_key' },
       { id: 'hs_c1_conductor_id', label: 'Pick up ID Card', actionHint: 'Click or press [E]', position: [6.8, 1.08, -1.26], kind: 'item', itemId: 'conductor_id' },
@@ -892,7 +1072,9 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c2_front_v', kind: 'vestibule', label: 'Front Marble Vestibule', xRange: [10.0, 12.5], zRange: [-1.85, 1.85] },
     ],
     hotspots: [
+      { id: 'hs_c2_note_02', label: 'Note 02 — Staff Locker Memo', actionHint: 'Staff Locker · Click or press [E] to Read', position: [-8.6, 1.25, -1.52], kind: 'item', itemId: 'note_02_conductor' },
       { id: 'hs_c2_lamp', label: 'Gimbal Brass Booth Lamp (+25 tool)', actionHint: 'Round Booth Table · Double-click or [E]', position: [-4.6, 0.98, 1.02], kind: 'item', itemId: 'oil_lamp_c2' },
+      { id: 'hs_c2_gramophone', label: 'Brass Gramophone Sleeve (+15 intel · Optional)', actionHint: 'Lounge Table · Double-click or [E]', position: [-1.4, 0.96, -1.06], kind: 'item', itemId: 'gramophone_note_c2' },
       { id: 'hs_c2_ledger', label: 'Chilled Corner Bar Ledger (+30 intel)', actionHint: 'Corner Bar Marble Counter · Double-click or [E]', position: [5.2, 1.18, -0.58], kind: 'item', itemId: 'bar_ledger_c2' },
       { id: 'hs_c2_spirits', label: '1927 Crystal Decanter (+25 tool)', actionHint: 'Behind Corner Bar · Double-click or [E]', position: [7.2, 1.18, -1.35], kind: 'item', itemId: 'spirit_decanter_c2' },
       { id: 'hs_c2_rear', label: 'Rear Bulkhead → Car 1 Pullman Saloon', actionHint: 'Double-click or press [E]', position: [-12.05, 1.35, 0.0], kind: 'door_rear' },
@@ -921,6 +1103,8 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c3_front_v', kind: 'vestibule', label: 'Front Vestibule', xRange: [10.0, 12.5], zRange: [-1.8, 1.8] },
     ],
     hotspots: [
+      { id: 'hs_c3_note_03', label: 'Note 03 — Electrical Panel Report', actionHint: 'Beside Panel · Click or press [E] to Read', position: [-8.35, 1.18, 1.48], kind: 'item', itemId: 'note_03_maintenance' },
+      { id: 'hs_c3_breaker', label: 'Car 3 Electrical Breaker Panel', actionHint: 'Click or press [E] to Restore Door Power', position: [-8.35, 1.52, 1.62], kind: 'breaker_panel' },
       { id: 'hs_c3_chart', label: 'Boiler Pressure Chart (+25 intel)', actionHint: 'Double-click or press [E]', position: [-7.2, 1.15, -1.2], kind: 'item', itemId: 'pressure_gauge_c3' },
       { id: 'hs_c3_valve_rear', label: 'Steam Relief Valve 01 (Rear Manifold)', actionHint: 'Double-click or press [E] to Bleed', position: [-7.2, 1.35, 1.48], kind: 'valve', valveId: 'valve_rear' },
       { id: 'hs_c3_valve_mid', label: 'Steam Relief Valve 02 (Crawlspace Sub-Floor)', actionHint: 'Double-click or press [E] to Bleed', position: [0.0, 0.88, -1.52], kind: 'valve', valveId: 'valve_mid_lower' },
@@ -955,6 +1139,8 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
     hotspots: [
       // Behind curved rear corner bar
       { id: 'hs_c4_bar_tool', label: 'Corner Bar Coupler Pin Wrench (+25 tool)', actionHint: 'Slip behind curved bar · Double-click or [E]', position: [-7.0, 1.0, -1.42], kind: 'item', itemId: 'bar_back_tool_c4' },
+      { id: 'hs_c4_note_04', label: 'Note 04 — Abandoned Suitcase Slip', actionHint: 'Inside Suitcase · Click or press [E] to Read', position: [-5.6, 0.44, 1.15], kind: 'item', itemId: 'note_04_suitcase' },
+      { id: 'hs_c4_timetable', label: 'Obscured Timetable Card ([__] – [__] – 24)', actionHint: 'Corridor Wall · Click or press [E] to Read', position: [6.2, 0.92, 1.48], kind: 'item', itemId: 'timetable_card_24' },
       // 4 Sliding Cabin Doors (along Z = +0.85 corridor wall)
       { id: 'hs_c4_door_1', label: 'Cabin 01 Sliding Door', actionHint: 'Double-click or [E] to Slide Door', position: [-2.35, 1.25, 0.92], kind: 'cabin_door', cabinId: 'cabin_01' },
       { id: 'hs_c4_door_2', label: 'Cabin 02 Sliding Door', actionHint: 'Double-click or [E] to Slide Door', position: [1.15, 1.25, 0.92], kind: 'cabin_door', cabinId: 'cabin_02' },
@@ -993,6 +1179,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
     ],
     hotspots: [
       { id: 'hs_c5_fuse', label: 'Locomotive Aux Breaker Fuse (+25 tool)', actionHint: 'Transit Bench · Double-click or [E]', position: [-2.0, 0.72, -1.16], kind: 'item', itemId: 'cab_breaker_c5' },
+      { id: 'hs_c5_note_05', label: 'Note 05 — Scratched Final Warning', actionHint: 'Near Final Door · Click or press [E] to Read', position: [8.4, 1.12, -1.35], kind: 'item', itemId: 'note_05_final' },
       { id: 'hs_c5_finale', label: 'Conductor Controls (Brake / Throttle)', actionHint: 'Double-click or press [E] to Engage Sequence', position: [11.1, 1.25, 0.0], kind: 'finale_console' },
       { id: 'hs_c5_rear', label: 'Rear Bulkhead → Car 4 (Sleeper Berths)', actionHint: 'Double-click or press [E]', position: [-12.05, 1.35, 0.0], kind: 'door_rear' },
     ],
@@ -1149,15 +1336,18 @@ export function computeNodeUnlockScore(
   }
 
   if (nodeId === 'car_03') {
-    const unlocked = state.car3.pressureStabilized;
+    const breakerCredit = state.car3BreakerRestored ? 25 : 0;
+    const score = state.car3.valvesBledCount * 25 + breakerCredit;
+    const threshold = state.car3.requiredValves * 25;
+    const unlocked = state.car3.pressureStabilized || score >= threshold;
     return {
-      score: state.car3.valvesBledCount * 25,
-      threshold: state.car3.requiredValves * 25,
+      score,
+      threshold,
       unlocked,
       breakdown,
       reason: unlocked
-        ? `Boiler stabilized (${state.car3.valvesBledCount}/3 valves · ${state.car3.boilerPressurePsi} PSI)`
-        : `Bleed ${state.car3.requiredValves - state.car3.valvesBledCount} more Steam Relief Valve(s)`,
+        ? `Bulkhead released (${state.car3.valvesBledCount}/3 valves${state.car3BreakerRestored ? ' + breaker restored' : ''} · ${state.car3.boilerPressurePsi} PSI)`
+        : `Bleed ${state.car3.requiredValves - state.car3.valvesBledCount} more Steam Relief Valve(s) or restore Breaker Panel`,
     };
   }
 
@@ -1264,6 +1454,17 @@ export function createInitialGameState(
       sprintShoesCollected: false,
     },
     hasSprintShoes: false,
+    visitCounts: {
+      car_01: initialCar === 'car_01' ? 1 : 0,
+      car_02: initialCar === 'car_02' ? 1 : 0,
+      car_03: initialCar === 'car_03' ? 1 : 0,
+      car_04: initialCar === 'car_04' ? 1 : 0,
+      car_05: initialCar === 'car_05' ? 1 : 0,
+    },
+    stationExitCount: 0,
+    car3BreakerRestored: false,
+    unknownCallerHeard: false,
+    ajarCabinDoorId: null,
     finaleEnding: null,
     trainHalted: false,
     journal: [
@@ -1313,15 +1514,35 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case 'RESET_JOURNEY':
       return createInitialGameState('car_01');
 
+    case 'RESTORE_STATE': {
+      const base = createInitialGameState(action.state.currentNodeId);
+      return {
+        ...base,
+        ...action.state,
+        visitCounts: action.state.visitCounts ?? base.visitCounts,
+        stationExitCount: action.state.stationExitCount ?? 0,
+        car3BreakerRestored: Boolean(action.state.car3BreakerRestored),
+        unknownCallerHeard: Boolean(action.state.unknownCallerHeard),
+        ajarCabinDoorId: action.state.ajarCabinDoorId ?? null,
+        paused: false,
+        activeDecisionId: null,
+        lastEventMessage: `Restored saved journey in Car 0${CAR_NODES[action.state.currentNodeId].index}.`,
+      };
+    }
+
     case 'FIXED_TICK': {
       if (state.paused) return state;
       const spec = CAR_NODES[state.currentNodeId];
+      const nextProximity =
+        typeof action.creatureProximity === 'number'
+          ? clamp(action.creatureProximity, 0, 1)
+          : state.entityProximity;
       const boilerBonus =
         state.currentNodeId === 'car_03'
           ? (3 - state.car3.valvesBledCount) * 3.5
           : 0;
       const targetTemp =
-        spec.baseTempF + boilerBonus - state.entityProximity * 14.0;
+        spec.baseTempF + boilerBonus - nextProximity * 14.0;
       const nextTemp =
         state.temperatureF +
         (targetTemp - state.temperatureF) * Math.min(1, 0.55 * action.dt);
@@ -1329,7 +1550,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       const underBerth =
         state.currentNodeId === 'car_04' && action.lane === 'under_berth';
       const nextSensory = computeSensoryStripLevel(
-        state.entityProximity,
+        nextProximity,
         underBerth,
         state.trainHalted,
       );
@@ -1338,6 +1559,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         tick: state.tick + 1,
+        entityProximity: nextProximity,
         temperatureF: Math.round(nextTemp * 100) / 100,
         noiseLevel: clampedNoise,
         sensoryStripLevel: nextSensory,
@@ -1428,8 +1650,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           state.car4.underBerthHiding,
           state.trainHalted,
         ),
-        noiseLevel: clamp(state.noiseLevel + (nextOpen ? 22 : 0), 0, 100),
-        flags: { ...state.flags, car3PressureStabilized: stabilized },
+        noiseLevel: clamp(state.noiseLevel + (nextOpen ? 26 : 18), 0, 100),
+        flags: {
+          ...state.flags,
+          car3PressureStabilized: stabilized,
+          car3ElectricalSurge: !nextOpen && psi >= 185,
+        },
         car3: {
           ...state.car3,
           valves: nextValves,
@@ -1440,9 +1666,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         journal: nextJournal,
         lastEventMessage: nextOpen
           ? stabilized
-            ? `Steam valve bled (${bledCount}/3 · ${psi} PSI). Pressure stabilized — Car 3 forward bulkhead UNLOCKED.`
-            : `Steam valve bled (${bledCount}/3 · ${psi} PSI). Venting plume — bleed ${state.car3.requiredValves - bledCount} more valve.`
-          : `Steam valve shut (${bledCount}/3 · ${psi} PSI).`,
+            ? `Steam valve bled (${bledCount}/3 · ${psi} PSI). Steam plume breaks sightlines — Car 3 forward bulkhead UNLOCKED.`
+            : `Steam valve bled (${bledCount}/3 · ${psi} PSI). Loud hiss echoes across the consist — bleed ${state.car3.requiredValves - bledCount} more valve.`
+          : psi >= 185
+            ? `WARNING: All valves sealed (${psi} PSI) — boiler surge trips corridor breaker & bangs pipes loudly!`
+            : `Steam valve shut (${bledCount}/3 · ${psi} PSI). Manifold pressure rising.`,
       };
     }
 
@@ -1595,6 +1823,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         currentNodeId: spec.id,
+        visitCounts: {
+          ...state.visitCounts,
+          [spec.id]: (state.visitCounts[spec.id] ?? 0) + 1,
+        },
         activeDecisionId: null,
         entityProximity: nextProx,
         sensoryStripLevel: computeSensoryStripLevel(
@@ -1876,6 +2108,122 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         });
       }
       return nextState;
+    }
+
+    case 'RESTORE_CAR3_BREAKER': {
+      if (state.car3BreakerRestored) {
+        return {
+          ...state,
+          lastEventMessage: 'The Car 3 breaker throw is already engaged—yet the knocking behind the bulkhead continues.',
+        };
+      }
+      const nextProx = clamp(state.entityProximity + 0.14, 0, 1);
+      const nextJournal = addJournalEntry(state.journal, {
+        id: 'j_c3_breaker_anomaly',
+        carId: 'car_03',
+        title: 'Car 3 Breaker Restored — Molecular Anomaly',
+        tag: 'system_log',
+        discoveredTick: state.tick,
+        worldFact:
+          'Main Car 3 auxiliary breaker restored power to the door interlock. Even after disconnecting and re-seating the busbar, rhythmic knocking persisted inside the bulkhead.',
+        perceivedLayer:
+          'The overhead lamps flickered three crisp times—not twice, three times—and the air around the copper busbar tasted like ozone.',
+      });
+      return {
+        ...state,
+        car3BreakerRestored: true,
+        entityProximity: nextProx,
+        sensoryStripLevel: computeSensoryStripLevel(
+          nextProx,
+          state.car4.underBerthHiding,
+          state.trainHalted,
+        ),
+        flags: {
+          ...state.flags,
+          car3BreakerRestored: true,
+        },
+        journal: nextJournal,
+        lastEventMessage: 'Door breaker restored — lights flicker three times and knocking continues behind the steel.',
+      };
+    }
+
+    case 'RECORD_STATION_EXIT_STEP': {
+      const nextCount = state.stationExitCount + 1;
+      const isSecond = nextCount === 2;
+      const nextProx = clamp(state.entityProximity + (isSecond ? 0.2 : 0.04), 0, 1);
+      const nextJournal = isSecond
+        ? addJournalEntry(state.journal, {
+            id: 'j_note04_second_exit',
+            carId: state.currentNodeId,
+            title: 'Second Platform Exit — Warning Fulfilled',
+            tag: 'system_log',
+            discoveredTick: state.tick,
+            worldFact:
+              'You stepped onto the outside platform a second time. Platform lighting dipped in three rapid pulses while the station telephone rang on its own.',
+            perceivedLayer:
+              '"Don\'t Exit the Second time?" — the note inside the Car 4 suitcase suddenly makes cold sense.',
+          })
+        : state.journal;
+      return {
+        ...state,
+        stationExitCount: nextCount,
+        entityProximity: nextProx,
+        sensoryStripLevel: computeSensoryStripLevel(
+          nextProx,
+          false,
+          state.trainHalted,
+        ),
+        journal: nextJournal,
+        lastEventMessage: isSecond
+          ? "You exited onto the platform a second time… the telephone rings sharply in the fog."
+          : state.lastEventMessage,
+      };
+    }
+
+    case 'COMPLETE_UNKNOWN_CALLER': {
+      const carKey: StationCarId =
+        action.carId ?? state.station.activeCarId ?? 'car_03';
+      const rewardItemId =
+        carKey === 'car_02' ? 'station_key_c2' : 'station_cipher_c3';
+      const nextJournal = addJournalEntry(state.journal, {
+        id: 'j_unknown_caller_51024',
+        carId: carKey,
+        title: 'Incoming Intercom Transmission (5 – 10 – 24)',
+        tag: 'system_log',
+        discoveredTick: state.tick,
+        worldFact:
+          'Dialing 5 – 10 – 24 on the platform telephone opened an unknown intercom line: "He doesn\'t make games for free. He\'s harvesting your attention. We are..." followed by an unnatural laugh and dead line.',
+        perceivedLayer:
+          'For half a second before the receiver went dead, the static sounded exactly like your own breathing.',
+      });
+      const baseNext: GameState = {
+        ...state,
+        unknownCallerHeard: true,
+        station: {
+          ...state.station,
+          payphoneSolved: {
+            ...state.station.payphoneSolved,
+            [carKey]: true,
+          },
+        },
+        flags: {
+          ...state.flags,
+          unknownCallerHeard: true,
+        },
+        journal: nextJournal,
+        lastEventMessage: 'Transmission severed — the payphone chute unlatches in the fog.',
+      };
+      return state.inventory.includes(rewardItemId)
+        ? baseNext
+        : gameReducer(baseNext, { type: 'COLLECT_ITEM', itemId: rewardItemId });
+    }
+
+    case 'SET_AJAR_CABIN_DOOR': {
+      if (state.ajarCabinDoorId === action.cabinId) return state;
+      return {
+        ...state,
+        ajarCabinDoorId: action.cabinId,
+      };
     }
 
     case 'SET_MESSAGE':

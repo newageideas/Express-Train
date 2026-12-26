@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   CAR_NODES,
   ITEM_CATALOG,
+  NOTE_CATALOG,
   getCarChassis,
   type CabinId,
   type CarHotspotDef,
@@ -84,6 +85,15 @@ export interface BuiltValveRig {
   currentSpin: number;
 }
 
+export interface BuiltAnomalyRig {
+  tableSettingShiftGroup: THREE.Group | null;
+  foldedNapkinMesh: THREE.Object3D | null;
+  phantomReflectionMesh: THREE.Mesh | null;
+  phantomReflectionMat: THREE.MeshBasicMaterial | null;
+  breakerLeverGroup: THREE.Group | null;
+  breakerLedMat: THREE.MeshStandardMaterial | null;
+}
+
 export interface BuiltCar3D {
   carId: CarNodeId;
   group: THREE.Group;
@@ -95,6 +105,7 @@ export interface BuiltCar3D {
   cabinDoors: Partial<Record<CabinId, BuiltCabinDoorRig>>;
   finaleRig: BuiltFinaleRig | null;
   car5HorrorRig: Car5HorrorRig | null;
+  anomalyRig: BuiltAnomalyRig | null;
   ceilingLightMats: THREE.MeshStandardMaterial[];
   flickerLightMats: THREE.MeshStandardMaterial[];
   bellowsSilhouettes: THREE.Object3D[];
@@ -2834,6 +2845,184 @@ export function buildWideBodyCar3D(
   }
 
   // =========================================================================
+  // 6B. SUBTLE ESCALATING ENVIRONMENTAL DETAILS & CAR 3 BREAKER PANEL
+  // (Layers small physical changes cleanly without replacing train textures)
+  // =========================================================================
+  let anomalyRig: BuiltAnomalyRig | null = null;
+
+  if (carId === 'car_01' || carId === 'car_02') {
+    // 1. Subtle shifted table setting (tipped crystal wine glass + displaced silver knife appearing on revisit)
+    const tableShiftGroup = new THREE.Group();
+    const tx = carId === 'car_01' ? 1.8 : -1.6;
+    const tz = carId === 'car_01' ? halfWidth - 0.85 : -halfWidth + 0.85;
+    const ty = carId === 'car_01' ? 0.78 : 0.82;
+    tableShiftGroup.position.set(tx, ty, tz);
+
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.14,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const spillMat = new THREE.MeshStandardMaterial({
+      color: 0x450a0a,
+      roughness: 0.22,
+      metalness: 0.08,
+    });
+    const silverMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.22,
+      metalness: 0.92,
+    });
+    mats.push(crystalMat, spillMat, silverMat);
+
+    // Tipped goblet resting on its side on the marble tabletop
+    const cupGeo = new THREE.CylinderGeometry(0.036, 0.022, 0.085, 10);
+    const stemGeo = new THREE.CylinderGeometry(0.005, 0.006, 0.07, 8);
+    const spillGeo = new THREE.CircleGeometry(0.09, 14);
+    const knifeGeo = new THREE.BoxGeometry(0.18, 0.006, 0.016);
+    geos.push(cupGeo, stemGeo, spillGeo, knifeGeo);
+
+    const goblet = new THREE.Group();
+    goblet.position.set(0.08, 0.036, -0.04);
+    goblet.rotation.z = Math.PI * 0.47;
+    goblet.rotation.y = 0.42;
+    const cupMesh = new THREE.Mesh(cupGeo, crystalMat);
+    cupMesh.position.y = 0.04;
+    const stemMesh = new THREE.Mesh(stemGeo, crystalMat);
+    stemMesh.position.y = -0.035;
+    goblet.add(cupMesh, stemMesh);
+    tableShiftGroup.add(goblet);
+
+    const spill = new THREE.Mesh(spillGeo, spillMat);
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0.02, 0.004, -0.02);
+    tableShiftGroup.add(spill);
+
+    const knife = new THREE.Mesh(knifeGeo, silverMat);
+    knife.position.set(-0.12, 0.006, 0.1);
+    knife.rotation.y = 0.65;
+    tableShiftGroup.add(knife);
+
+    tableShiftGroup.visible = false;
+    group.add(tableShiftGroup);
+
+    // 2. Crisp folded white linen napkin resting unexpectedly on an empty velvet booth seat
+    const napkinMat = new THREE.MeshStandardMaterial({
+      color: 0xf5f0e6,
+      roughness: 0.85,
+      metalness: 0.02,
+    });
+    mats.push(napkinMat);
+    const napkinGeo = new THREE.CylinderGeometry(0.11, 0.12, 0.018, 3);
+    geos.push(napkinGeo);
+    const foldedNapkinMesh = new THREE.Mesh(napkinGeo, napkinMat);
+    foldedNapkinMesh.position.set(carId === 'car_01' ? -6.05 : -7.15, 0.51, -halfWidth + 0.65);
+    foldedNapkinMesh.rotation.y = 0.35;
+    foldedNapkinMesh.visible = false;
+    group.add(foldedNapkinMesh);
+
+    // 3. Subtle phantom passenger silhouette faintly reflected in dark side window beside an empty booth
+    const refCanvas = document.createElement('canvas');
+    refCanvas.width = 256;
+    refCanvas.height = 256;
+    const rctx = refCanvas.getContext('2d')!;
+    rctx.clearRect(0, 0, 256, 256);
+    const rGrad = rctx.createRadialGradient(128, 92, 8, 128, 118, 98);
+    rGrad.addColorStop(0, 'rgba(210, 224, 240, 0.65)');
+    rGrad.addColorStop(0.5, 'rgba(145, 165, 190, 0.32)');
+    rGrad.addColorStop(1, 'rgba(20, 30, 45, 0.0)');
+    rctx.fillStyle = rGrad;
+    // Head + tilted shoulders sitting motionless in the window glass
+    rctx.beginPath();
+    rctx.ellipse(128, 76, 26, 33, -0.06, 0, Math.PI * 2);
+    rctx.fill();
+    rctx.beginPath();
+    rctx.ellipse(128, 178, 68, 78, 0, Math.PI, Math.PI * 2);
+    rctx.fill();
+    // Two faint pale eye catchlights
+    rctx.fillStyle = 'rgba(235, 244, 255, 0.72)';
+    rctx.beginPath();
+    rctx.arc(118, 74, 2.5, 0, Math.PI * 2);
+    rctx.arc(138, 74, 2.5, 0, Math.PI * 2);
+    rctx.fill();
+
+    const refTex = new THREE.CanvasTexture(refCanvas);
+    refTex.colorSpace = THREE.SRGBColorSpace;
+    texs.push(refTex);
+    const phantomReflectionMat = new THREE.MeshBasicMaterial({
+      map: refTex,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    mats.push(phantomReflectionMat);
+    const refGeo = new THREE.PlaneGeometry(0.95, 0.95);
+    geos.push(refGeo);
+    const phantomReflectionMesh = new THREE.Mesh(refGeo, phantomReflectionMat);
+    phantomReflectionMesh.position.set(carId === 'car_01' ? -2.4 : -4.6, 1.48, -halfWidth + 0.09);
+    phantomReflectionMesh.visible = false;
+    group.add(phantomReflectionMesh);
+
+    anomalyRig = {
+      tableSettingShiftGroup: tableShiftGroup,
+      foldedNapkinMesh,
+      phantomReflectionMesh,
+      phantomReflectionMat,
+      breakerLeverGroup: null,
+      breakerLedMat: null,
+    };
+  } else if (carId === 'car_03') {
+    // Physical wall-mounted Car 3 Electrical Breaker Panel right beside Note 03
+    const panelGroup = new THREE.Group();
+    panelGroup.position.set(-8.35, 1.52, halfWidth - 0.1);
+    const boxMat = new THREE.MeshStandardMaterial({
+      color: 0x262c34,
+      roughness: 0.62,
+      metalness: 0.76,
+    });
+    const breakerLedMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.8,
+      roughness: 0.25,
+    });
+    const handleRedMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.42,
+      metalness: 0.48,
+    });
+    mats.push(boxMat, breakerLedMat, handleRedMat);
+
+    addBox(panelGroup, 0.48, 0.62, 0.14, 0, 0, 0, boxMat, geos);
+    addBox(panelGroup, 0.42, 0.54, 0.02, 0, 0, -0.075, subwayBrushedSteelMat, geos);
+    const ledMesh = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 10), breakerLedMat);
+    geos.push(ledMesh.geometry);
+    ledMesh.position.set(0.12, 0.18, -0.09);
+    panelGroup.add(ledMesh);
+
+    const breakerLeverGroup = new THREE.Group();
+    breakerLeverGroup.position.set(-0.08, -0.04, -0.085);
+    addBox(breakerLeverGroup, 0.035, 0.18, 0.035, 0, -0.07, -0.04, subwayBrushedSteelMat, geos);
+    addBox(breakerLeverGroup, 0.14, 0.036, 0.036, 0, -0.15, -0.06, handleRedMat, geos);
+    breakerLeverGroup.rotation.x = 0.52; // Starts thrown DOWN (disconnected)
+    panelGroup.add(breakerLeverGroup);
+
+    group.add(panelGroup);
+    anomalyRig = {
+      tableSettingShiftGroup: null,
+      foldedNapkinMesh: null,
+      phantomReflectionMesh: null,
+      phantomReflectionMat: null,
+      breakerLeverGroup,
+      breakerLedMat,
+    };
+  }
+
+  // =========================================================================
   // 7. DIEGETIC INTERACTIVE HOTSPOTS & 3-TIER LOD PROP MARKERS
   // =========================================================================
   spec.hotspots.forEach((hs) => {
@@ -2899,9 +3088,73 @@ export function buildWideBodyCar3D(
       return;
     }
 
+    // DIEGETIC HANDWRITTEN NOTES (Notes 01–05 & Timetable Card): render as authentic cream railway slips/cards!
+    if (hs.kind === 'item' && hs.itemId && NOTE_CATALOG[hs.itemId]) {
+      const isTimetable = Boolean(NOTE_CATALOG[hs.itemId].isTimetableCard);
+      const paperGroup = new THREE.Group();
+      const paperMat = new THREE.MeshStandardMaterial({
+        color: isTimetable ? 0xe7dcc2 : 0xf1e7ce,
+        emissive: 0x3b2f1c,
+        emissiveIntensity: 0.28,
+        roughness: 0.88,
+        metalness: 0.04,
+      });
+      const inkMat = new THREE.MeshBasicMaterial({
+        color: isTimetable ? 0x1e293b : 0x292524,
+      });
+      mats.push(paperMat, inkMat);
+
+      const sheetGeo = new THREE.BoxGeometry(isTimetable ? 0.2 : 0.24, 0.008, isTimetable ? 0.13 : 0.18);
+      const lineGeo = new THREE.BoxGeometry(0.15, 0.002, 0.012);
+      geos.push(sheetGeo, lineGeo);
+      const sheet = new THREE.Mesh(sheetGeo, paperMat);
+      paperGroup.add(sheet);
+
+      for (let li = 0; li < 3; li++) {
+        const lMesh = new THREE.Mesh(lineGeo, inkMat);
+        lMesh.position.set(0, 0.0055, -0.04 + li * 0.036);
+        paperGroup.add(lMesh);
+      }
+
+      // Wall-taped notes (Car 2 locker, Car 3 panel, Car 4 timetable, Car 5 final door) tilt upright; floor/seat/suitcase notes lie flat
+      if (hs.position[1] > 0.75) {
+        paperGroup.rotation.x = Math.PI * 0.48;
+        paperGroup.rotation.z = 0.08;
+      } else {
+        paperGroup.rotation.y = 0.32;
+      }
+      hsGroup.add(paperGroup);
+
+      const hitGeo = new THREE.BoxGeometry(0.68, 0.68, 0.68);
+      geos.push(hitGeo);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      mats.push(hitMat);
+      const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+      hitMesh.userData.hotspotId = hs.id;
+      hsGroup.add(hitMesh);
+
+      const dummyGeo = new THREE.BufferGeometry();
+      geos.push(dummyGeo);
+      const dummyMesh = new THREE.Mesh(dummyGeo, hitMat);
+      dummyMesh.visible = false;
+
+      group.add(hsGroup);
+      hotspots.push({
+        def: hs,
+        group: hsGroup,
+        hitMesh,
+        coreMesh: dummyMesh,
+        ringMesh: dummyMesh,
+        baseY: 0,
+        propAnimationMode: 'grounded',
+        propRoot: paperGroup,
+      });
+      return;
+    }
+
     const itemDef = hs.itemId ? ITEM_CATALOG[hs.itemId] : undefined;
     const colorHex =
-      hs.kind === 'valve'
+      hs.kind === 'valve' || hs.kind === 'breaker_panel'
         ? 0xf97316
         : hs.kind === 'finale_console'
           ? 0xf87171
@@ -2992,6 +3245,7 @@ export function buildWideBodyCar3D(
     cabinDoors,
     finaleRig,
     car5HorrorRig,
+    anomalyRig,
     ceilingLightMats,
     flickerLightMats,
     bellowsSilhouettes,
