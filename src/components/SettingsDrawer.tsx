@@ -131,7 +131,7 @@ export function SettingsDrawer({
   const currentSpec = CAR_NODES[state.currentNodeId];
 
   return (
-    <aside className="fixed top-14 right-4 z-30 flex max-h-[calc(100vh-4.5rem)] w-88 flex-col border border-zinc-700/85 bg-[#0c1017]/96 text-zinc-100 shadow-2xl">
+    <aside className="fixed top-14 right-4 z-50 flex max-h-[calc(100vh-4.5rem)] w-88 flex-col border border-zinc-700/85 bg-[#0c1017]/96 text-zinc-100 shadow-2xl">
       {/* Drawer Header */}
       <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2.5">
         <div>

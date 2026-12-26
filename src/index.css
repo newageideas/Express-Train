@@ -46,3 +46,201 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
 }
+
+/* ============================================================================
+ * LIVE 5-CAR HORROR PAUSE SCREEN ANIMATIONS (GPU COMPOSITOR ONLY: transform/opacity)
+ * ============================================================================ */
+@keyframes pause-cam-breathe {
+  0% {
+    transform: scale(1.012) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.018) translate3d(-0.22%, -0.14%, 0);
+  }
+  100% {
+    transform: scale(1.012) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes pause-fog-drift-a {
+  0% {
+    transform: translate3d(-14%, 0, 0);
+  }
+  50% {
+    transform: translate3d(14%, -1.2%, 0);
+  }
+  100% {
+    transform: translate3d(-14%, 0, 0);
+  }
+}
+
+@keyframes pause-fog-drift-b {
+  0% {
+    transform: translate3d(12%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-16%, 1.4%, 0);
+  }
+  100% {
+    transform: translate3d(12%, 0, 0);
+  }
+}
+
+@keyframes pause-fog-drift-c {
+  0% {
+    transform: translate3d(-18%, 0.6%, 0);
+  }
+  50% {
+    transform: translate3d(16%, -0.6%, 0);
+  }
+  100% {
+    transform: translate3d(-18%, 0.6%, 0);
+  }
+}
+
+@keyframes pause-jinn-sway {
+  0% {
+    transform: translate3d(0, 0, 0) skewX(-1.8deg) scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(0.6%, -1.8%, 0) skewX(2.4deg) scale(1.03);
+    opacity: 0.62;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) skewX(-1.8deg) scale(1);
+    opacity: 0.42;
+  }
+}
+
+@keyframes pause-jinn-burst {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes pause-forest-sway {
+  0% {
+    transform: skewX(-1.2deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: skewX(1.3deg) translate3d(0.35%, 0, 0);
+  }
+  100% {
+    transform: skewX(-1.2deg) translate3d(0, 0, 0);
+  }
+}
+
+/* Irregular creature red-eyes pulse: mostly dim/off, occasionally flaring crimson for ~1.5s */
+@keyframes pause-eyes-irregular {
+  0%,
+  56%,
+  74%,
+  100% {
+    opacity: 0.08;
+    transform: scale(0.85);
+  }
+  59% {
+    opacity: 0.94;
+    transform: scale(1.18);
+  }
+  63% {
+    opacity: 0.62;
+    transform: scale(1.02);
+  }
+  66% {
+    opacity: 1;
+    transform: scale(1.26);
+  }
+  71% {
+    opacity: 0.86;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes pause-micro-shake {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  15% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  30% {
+    transform: translate3d(4px, -2px, 0);
+  }
+  45% {
+    transform: translate3d(-3px, -1px, 0);
+  }
+  65% {
+    transform: translate3d(3px, 2px, 0);
+  }
+  85% {
+    transform: translate3d(-1px, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pause-cam-breathe {
+  animation: pause-cam-breathe 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pause-fog-a {
+  animation: pause-fog-drift-a 38s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pause-fog-b {
+  animation: pause-fog-drift-b 27s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pause-fog-c {
+  animation: pause-fog-drift-c 21s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pause-jinn-sway {
+  animation: pause-jinn-sway 7.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pause-jinn-burst {
+  animation: pause-jinn-burst 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.pause-forest-sway {
+  animation: pause-forest-sway 9.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pause-eyes-irregular {
+  animation: pause-eyes-irregular 11.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pause-micro-shake {
+  animation: pause-micro-shake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pause-cam-breathe,
+  .pause-fog-a,
+  .pause-fog-b,
+  .pause-fog-c,
+  .pause-jinn-sway,
+  .pause-forest-sway,
+  .pause-eyes-irregular,
+  .pause-micro-shake {
+    animation: none !important;
+  }
+}
+

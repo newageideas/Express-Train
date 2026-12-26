@@ -66,7 +66,8 @@ export interface PlayerSurvivalStatus {
 export type VestibuleCutsceneId =
   | 'car1_to_car2'
   | 'car2_to_car3'
-  | 'car3_to_car4';
+  | 'car3_to_car4'
+  | 'car4_sleeper_lunge';
 
 export interface EngineCallbacks {
   onStateChange: (state: GameState) => void;
@@ -81,6 +82,7 @@ export interface EngineCallbacks {
   onOpenNote?: (noteId: string) => void;
   onOpenTelephone?: (carId: StationCarId, ringing: boolean) => void;
   onCar4DoorOpened?: () => void;
+  onCar4SleeperSectionEntered?: () => void;
   onVestibuleCutsceneStart?: (cutsceneId: VestibuleCutsceneId) => void;
   onCreatureUpdate?: (creature: CreatureState) => void;
   onPlayerStatusUpdate?: (status: PlayerSurvivalStatus) => void;
@@ -196,9 +198,10 @@ export class Train3DEngine {
     startZ: 0,
   };
 
-  // Vestibule Transition Cutscene & Background Car Preload State (Car 1 -> 2, one-time Car 2 -> 3)
+  // Vestibule Transition & In-Car Horror Cutscene State (Car 1->2, Car 2->3, Car 3->4, Car 4 Sleeper Corridor Lunge)
   private activeVestibuleCutscene: {
     id: VestibuleCutsceneId;
+    mode: 'car_swap' | 'in_car_event';
     fromCar: CarNodeId;
     toCar: CarNodeId;
   } | null = null;
@@ -1049,6 +1052,54 @@ export class Train3DEngine {
   }
 
   /**
+   * Dedicated Car 4 sleeper hallway trigger-volume handler.
+   * Strictly guarded by persistent run-scoped flag `eventPlayed_car4_sleeper_lunge`.
+   * Locks player controls and mounts the opaque 16:9 horror video while keeping Car 4 loaded in the background.
+   */
+  public onCar4SleeperSectionEntered(): void {
+    if (
+      this.state.currentNodeId !== 'car_04' ||
+      this.state.flags.eventPlayed_car4_sleeper_lunge ||
+      this.activeVestibuleCutscene ||
+      this.transition.active ||
+      !this.callbacks.onVestibuleCutsceneStart
+    ) {
+      return;
+    }
+
+    // Mark persistent run-scoped one-time guard immediately in the deterministic state machine
+    this.state = gameReducer(this.state, {
+      type: 'MARK_TRANSITION_PLAYED',
+      flagKey: 'eventPlayed_car4_sleeper_lunge',
+    });
+    this.callbacks.onStateChange(this.state);
+    this.callbacks.onCar4SleeperSectionEntered?.();
+
+    this.activeVestibuleCutscene = {
+      id: 'car4_sleeper_lunge',
+      mode: 'in_car_event',
+      fromCar: 'car_04',
+      toCar: 'car_04',
+    };
+    this.keys.clear();
+    this.isDragging = false;
+    this.currentSpeed = 0;
+
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+
+    // Silence engine ambient WebAudio while the horror video plays so the audio-visual hard cut stays crisp
+    this.wasMutedBeforeCutscene = this.audio.getMuted();
+    if (!this.wasMutedBeforeCutscene) {
+      this.audio.setMuted(true);
+    }
+
+    // Car 4 sleeper assets stay 100% loaded in background; mount opaque fixed full-viewport video immediately
+    this.callbacks.onVestibuleCutsceneStart('car4_sleeper_lunge');
+  }
+
+  /**
    * Strictly invoked from forward vestibule interaction handlers (Car 1 -> 2, first-time Car 2 -> 3, first-time Car 3 -> 4).
    * Overrides the default door/bellows animation, keeps the current car mounted behind the opaque video mask,
    * and initializes the destination car's 3D assets off-screen in the background while the video plays.
@@ -1084,7 +1135,7 @@ export class Train3DEngine {
       this.callbacks.onStateChange(this.state);
     }
 
-    this.activeVestibuleCutscene = { id, fromCar, toCar };
+    this.activeVestibuleCutscene = { id, mode: 'car_swap', fromCar, toCar };
     this.keys.clear();
     this.isDragging = false;
     this.currentSpeed = 0;
@@ -1120,6 +1171,7 @@ export class Train3DEngine {
       this.disposed ||
       this.preloadedNextCar ||
       !this.activeVestibuleCutscene ||
+      this.activeVestibuleCutscene.mode !== 'car_swap' ||
       this.activeVestibuleCutscene.toCar !== targetCarId
     ) {
       return;
@@ -1153,17 +1205,44 @@ export class Train3DEngine {
   }
 
   /**
-   * Strictly bound to the vestibule cutscene video's `ended` event.
-   * Unmounts the source car, mounts the background-initialized destination car, updates deterministic state,
-   * and renders the destination car synchronously BEFORE React removes the opaque video mask (hard cut).
+   * Strictly bound to the vestibule / horror cutscene video's `ended` event.
+   * For car swaps: unmounts source car, mounts background-initialized destination car, updates deterministic state.
+   * For in-car horror events (Car 4 sleeper corridor lunge): keeps Car 4 loaded, restores player controls & audio cleanly.
+   * Renders synchronously BEFORE React removes the opaque video mask (instant hard cut).
    */
   public completeVestibuleCutsceneSwap(): void {
     if (this.disposed || !this.activeVestibuleCutscene) return;
 
-    const { id, fromCar, toCar } = this.activeVestibuleCutscene;
+    const { id, mode, fromCar, toCar } = this.activeVestibuleCutscene;
     if (this.preloadNextCarTimer !== null) {
       window.clearTimeout(this.preloadNextCarTimer);
       this.preloadNextCarTimer = null;
+    }
+
+    // In-car horror event (Car 4 sleeper corridor): keep Car 4 mounted, restore controls & render immediately
+    if (mode === 'in_car_event') {
+      if (id === 'car4_sleeper_lunge') {
+        this.state = gameReducer(this.state, {
+          type: 'MARK_TRANSITION_PLAYED',
+          flagKey: 'eventPlayed_car4_sleeper_lunge',
+        });
+      }
+      if (!this.wasMutedBeforeCutscene) {
+        this.audio.setMuted(false);
+      }
+      this.activeVestibuleCutscene = null;
+      this.keys.clear();
+      this.isDragging = false;
+      this.currentSpeed = 0;
+
+      // Render Car 4 corridor synchronously before React removes the opaque overlay
+      this.camera.position.set(this.playerX, this.cameraHeight, this.playerZ);
+      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      this.renderer.render(this.scene, this.camera);
+
+      this.callbacks.onStateChange(this.state);
+      this.emitTelemetry();
+      return;
     }
 
     // Use the background-initialized destination car assets (or build immediately if video ended early)
@@ -1948,6 +2027,20 @@ export class Train3DEngine {
       computeNodeUnlockScore(this.state, 'car_03').unlocked
     ) {
       this.onCar4DoorOpened();
+    }
+
+    // Invisible trigger volume at the entry of Car 4's sleeper corridor (one-time red-balloon / entity lunge event)
+    if (
+      this.state.currentNodeId === 'car_04' &&
+      !this.state.flags.eventPlayed_car4_sleeper_lunge &&
+      !this.transition.active &&
+      !this.activeVestibuleCutscene &&
+      this.playerX >= -4.35 &&
+      this.playerX <= -1.6 &&
+      this.playerZ >= 0.55 &&
+      this.playerZ <= 1.85
+    ) {
+      this.onCar4SleeperSectionEntered();
     }
 
     // Lock optical-flow exterior UV parallax 1:1 with player movement along X (zero train mesh translation!)

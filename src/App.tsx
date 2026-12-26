@@ -22,6 +22,7 @@ import { ExpressTrainHomeScene } from './components/ExpressTrainHomeScene';
 import { FinaleOverlay } from './components/FinaleOverlay';
 import { LocomotiveConsoleOverlay } from './components/LocomotiveConsoleOverlay';
 import { OrbitalChoiceRing } from './components/OrbitalChoiceRing';
+import { PauseExpeditionOverlay } from './components/PauseExpeditionOverlay';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import {
   requestAtmosphereDirective,
@@ -67,6 +68,8 @@ const VESTIBULE_CUTSCENE_SRC: Record<VestibuleCutsceneId, string> = {
   car1_to_car2: '/assets/aistudio/gemini_generated_video_b2c649f5_7ab802e6.mp4',
   car2_to_car3: '/assets/aistudio/gemini_generated_video_1132d726_1f56c837.mp4',
   car3_to_car4: '/assets/aistudio/gemini_generated_video_c3d8b2cd_8783f79a.mp4',
+  car4_sleeper_lunge:
+    '/assets/aistudio/gemini_generated_video_cfe529e0_d49134f5.mp4',
 };
 
 const INITIAL_TELEMETRY: PlayerTelemetry = {
@@ -578,6 +581,28 @@ function Train3DConsistView({
     };
   }, [autoRestoreSaved]);
 
+  const keyContextRef = useRef({
+    paused: false,
+    anyModalOpen: false,
+    orbitalOpen: false,
+    isDowned: false,
+    finaleVisible: false,
+  });
+  keyContextRef.current = {
+    paused: gameState.paused,
+    anyModalOpen:
+      Boolean(activeNoteId) ||
+      telephoneModal.open ||
+      cabConsoleOpen ||
+      journalOpen ||
+      settingsOpen,
+    orbitalOpen: Boolean(gameState.activeDecisionId),
+    isDowned: playerStatus.isDowned,
+    finaleVisible: Boolean(
+      gameState.finaleEnding && gameState.flags.finaleOverlayVisible,
+    ),
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -589,11 +614,21 @@ function Train3DConsistView({
       } else if (e.code === 'KeyT') {
         setSettingsOpen((prev) => !prev);
       } else if (e.code === 'Escape') {
-        setActiveNoteId(null);
-        setTelephoneModal((prev) => ({ ...prev, open: false }));
-        setCabConsoleOpen(false);
-        setJournalOpen(false);
-        setSettingsOpen(false);
+        const ctx = keyContextRef.current;
+        if (ctx.anyModalOpen) {
+          setActiveNoteId(null);
+          setTelephoneModal((prev) => ({ ...prev, open: false }));
+          setCabConsoleOpen(false);
+          setJournalOpen(false);
+          setSettingsOpen(false);
+        } else if (
+          !ctx.paused &&
+          !ctx.orbitalOpen &&
+          !ctx.isDowned &&
+          !ctx.finaleVisible
+        ) {
+          engineRef.current?.togglePause();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -863,7 +898,8 @@ function Train3DConsistView({
       )}
 
       {/* MINIMALIST MICRO-HUD: top-right Car 5 Console toggle, Car 3 1-Bit switch, Play/Pause & Settings icon */}
-      <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
+      {!gameState.paused && (
+        <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
         {inCar5 && (
           <button
             type="button"
@@ -891,7 +927,7 @@ function Train3DConsistView({
           type="button"
           onClick={handleTogglePause}
           aria-label={gameState.paused ? 'Resume simulation' : 'Pause simulation'}
-          title={gameState.paused ? 'Resume [P]' : 'Pause [P]'}
+          title={gameState.paused ? 'Resume [P / ESC]' : 'Pause [P / ESC]'}
           className="flex h-9 w-9 items-center justify-center border border-zinc-700/85 bg-[#0c1017]/92 text-zinc-200 hover:border-amber-300/75 hover:text-amber-200 transition-colors cursor-pointer"
         >
           {gameState.paused ? (
@@ -915,6 +951,7 @@ function Train3DConsistView({
           <Settings className="h-4 w-4" />
         </button>
       </div>
+      )}
 
       {/* Accessibility Audio Cue Caption Strip */}
       {preferences.audioCaptions &&
@@ -933,6 +970,7 @@ function Train3DConsistView({
 
       {/* Contextual Diegetic Target Prompt */}
       {telemetry.nearPrompt &&
+        !activeVestibuleCutscene &&
         !gameState.paused &&
         !gameState.activeDecisionId &&
         !journalOpen &&
@@ -995,43 +1033,27 @@ function Train3DConsistView({
         </div>
       )}
 
-      {/* Subtle Pause Scrim */}
-      {gameState.paused && !playerStatus.isDowned && !journalOpen && !finaleVisible && (
-        <div className="fixed inset-0 z-20 flex items-center justify-center bg-[#07090d]/70">
-          <div className="flex flex-col items-center gap-3 border border-zinc-700 bg-[#0d1117] px-8 py-6 text-center">
-            <div className="font-mono text-xs uppercase tracking-widest text-amber-300">
-              Nightline 05 Paused
-            </div>
-            <p className="max-w-xs text-xs text-zinc-400">
-              Car 0{activeCarSpec.index} · {activeCarSpec.name}. Save your progress or
-              adjust accessibility controls from the menu.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleTogglePause}
-                className="border border-amber-300/80 bg-amber-500/15 px-4 py-1.5 font-mono text-xs text-amber-100 hover:bg-amber-500/25 cursor-pointer"
-              >
-                Resume [P]
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveProgress}
-                className="border border-emerald-400/60 bg-emerald-500/12 px-4 py-1.5 font-mono text-xs text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
-              >
-                Save Progress
-              </button>
-              <button
-                type="button"
-                onClick={() => setJournalOpen(true)}
-                className="border border-zinc-700 bg-zinc-900 px-4 py-1.5 font-mono text-xs text-zinc-200 hover:border-zinc-500 cursor-pointer"
-              >
-                Journal [J]
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Live Interactive 5-Car Horror Pause Screen */}
+      {gameState.paused &&
+        !playerStatus.isDowned &&
+        !finaleVisible &&
+        !activeVestibuleCutscene && (
+          <PauseExpeditionOverlay
+            state={gameState}
+            lastSavedLabel={lastSavedLabel}
+            subModalOpen={
+              settingsOpen ||
+              journalOpen ||
+              Boolean(activeNoteId) ||
+              telephoneModal.open ||
+              cabConsoleOpen
+            }
+            onResume={handleTogglePause}
+            onOpenOptions={() => setSettingsOpen(true)}
+            onOpenJournal={() => setJournalOpen(true)}
+            onSaveProgress={handleSaveProgress}
+          />
+        )}
 
       {/* Photorealistic Tactile Car 5 Locomotive Instrument Console */}
       <LocomotiveConsoleOverlay
@@ -1138,16 +1160,18 @@ function Train3DConsistView({
         onReset={handleRestartJourney}
       />
 
-      {/* Locked Opaque Fixed 16:9 Full-Viewport Vestibule Transition Overlay (next car initializes in background; hard-cut swap strictly on video ended) */}
+      {/* Locked Opaque Fixed 16:9 Full-Viewport Transition & Horror Event Overlay (hard-cut handoff strictly on video ended) */}
       {activeVestibuleCutscene && (
         <div
           className="fixed inset-0 z-[100] flex h-screen w-screen items-center justify-center overflow-hidden bg-black"
           aria-label={
-            activeVestibuleCutscene === 'car3_to_car4'
-              ? 'Car 3 to Car 4 Transition Sequence'
-              : activeVestibuleCutscene === 'car2_to_car3'
-                ? 'Car 2 to Car 3 Transition Sequence'
-                : 'Car 1 to Car 2 Transition Sequence'
+            activeVestibuleCutscene === 'car4_sleeper_lunge'
+              ? 'Car 4 Sleeper Corridor Horror Event'
+              : activeVestibuleCutscene === 'car3_to_car4'
+                ? 'Car 3 to Car 4 Transition Sequence'
+                : activeVestibuleCutscene === 'car2_to_car3'
+                  ? 'Car 2 to Car 3 Transition Sequence'
+                  : 'Car 1 to Car 2 Transition Sequence'
           }
         >
           <video

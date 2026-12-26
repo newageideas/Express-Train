@@ -310,7 +310,10 @@ export type GameAction =
   | { type: 'SET_AJAR_CABIN_DOOR'; cabinId: CabinId | null }
   | {
       type: 'MARK_TRANSITION_PLAYED';
-      flagKey: 'transitionPlayed_car2_to_car3' | 'transitionPlayed_car3_to_car4';
+      flagKey:
+        | 'transitionPlayed_car2_to_car3'
+        | 'transitionPlayed_car3_to_car4'
+        | 'eventPlayed_car4_sleeper_lunge';
     }
   | { type: 'SET_MESSAGE'; message: string };
 
@@ -1406,6 +1409,7 @@ export function createInitialGameState(
     flags: {
       transitionPlayed_car2_to_car3: false,
       transitionPlayed_car3_to_car4: false,
+      eventPlayed_car4_sleeper_lunge: false,
     },
     inventory: [],
     affinity: {
