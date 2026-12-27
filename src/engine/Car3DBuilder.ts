@@ -3278,6 +3278,41 @@ export function buildWideBodyCar3D(
     throttleLeverGroup.rotation.z = -0.34;
     group.add(throttleLeverGroup);
 
+    // PHYSICAL 3D EMERGENCY STOP CODE KEYPAD PANEL RIGHT BETWEEN THE TWO LEVERS (z = 0.0)
+    const centerKeypadGroup = new THREE.Group();
+    centerKeypadGroup.position.set(11.34, 1.06, 0.0);
+    centerKeypadGroup.rotation.z = 0.36; // Angled up toward the conductor's hands
+    // Brushed steel housing & brass bezel between brake (-0.42) and throttle (+0.42)
+    addBox(centerKeypadGroup, 0.32, 0.07, 0.44, 0, 0, 0, consoleSteelMat, geos);
+    addBox(centerKeypadGroup, 0.33, 0.015, 0.45, 0, 0.035, 0, brassMat, geos);
+    // Recessed dark glass 3-slot LED readout window
+    const kpScreenMat = new THREE.MeshStandardMaterial({
+      color: 0x090c10,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.72,
+      roughness: 0.18,
+    });
+    mats.push(kpScreenMat);
+    addBox(centerKeypadGroup, 0.068, 0.018, 0.34, 0.095, 0.042, 0, kpScreenMat, geos);
+    // 3x4 tactile metallic keypad buttons
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 3; col++) {
+        const bx = 0.025 - row * 0.042;
+        const bz = (col - 1) * 0.072;
+        addBox(centerKeypadGroup, 0.026, 0.02, 0.046, bx, 0.046, bz, subwayBrushedSteelMat, geos);
+      }
+    }
+    // Illuminated crimson Emergency Stop engagement bar at the lower edge of the keypad
+    const kpStopMat = new THREE.MeshStandardMaterial({
+      color: 0x991b1b,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.85,
+      roughness: 0.3,
+    });
+    mats.push(kpStopMat);
+    addBox(centerKeypadGroup, 0.032, 0.022, 0.24, -0.135, 0.046, 0, kpStopMat, geos);
+    group.add(centerKeypadGroup);
+
     // Console collider so the player can walk right up to X = 10.8 inside the dark cab!
     colliders.push({ minX: 11.05, maxX: 12.5, minZ: -1.45, maxZ: 1.45 });
 

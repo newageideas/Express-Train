@@ -1095,30 +1095,150 @@ export class TrainAudioEngine {
     shriek.stop(now + 0.78);
   }
 
-  public playUnknownCallerStatic(durationSec = 1.6): void {
+  public playTelephoneDtmf(digit: string): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const map: Record<string, [number, number]> = {
+      '1': [697, 1209],
+      '2': [697, 1336],
+      '3': [697, 1477],
+      '4': [770, 1209],
+      '5': [770, 1336],
+      '6': [770, 1477],
+      '7': [852, 1209],
+      '8': [852, 1336],
+      '9': [852, 1477],
+      '0': [941, 1336],
+      CLR: [941, 1209],
+      DIAL: [941, 1477],
+    };
+    const freqs = map[digit];
+    if (!freqs) return;
+    const now = this.ctx.currentTime;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1250, now);
+    bp.Q.setValueAtTime(1.1, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.095, now + 0.01);
+    g.gain.setValueAtTime(0.09, now + 0.11);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.145);
+
+    bp.connect(g);
+    g.connect(this.masterGain);
+
+    for (const hz of freqs) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now);
+      osc.connect(bp);
+      osc.start(now);
+      osc.stop(now + 0.155);
+    }
+  }
+
+  public playTelephonePickup(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Crisp Bakelite handset lift click + brief vintage North American dial/carrier tone (350Hz + 440Hz)
+    this.triggerRailHit(now, 0.22, 1650);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(950, now);
+    bp.Q.setValueAtTime(1.4, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now + 0.05);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.09);
+    g.gain.setValueAtTime(0.05, now + 0.52);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+
+    bp.connect(g);
+    g.connect(this.masterGain);
+
+    for (const hz of [350, 440]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now + 0.05);
+      osc.connect(bp);
+      osc.start(now + 0.05);
+      osc.stop(now + 0.75);
+    }
+  }
+
+  public playTelephoneHangup(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    // Hard relay disconnect click followed by three fast off-hook dead-line pulses (480Hz + 620Hz)
+    this.triggerRailHit(now, 0.3, 2100);
+    [0.22, 0.72, 1.22].forEach((offset) => {
+      if (!this.ctx || !this.masterGain) return;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now + offset);
+      g.gain.linearRampToValueAtTime(0.06, now + offset + 0.015);
+      g.gain.setValueAtTime(0.055, now + offset + 0.24);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.28);
+      g.connect(this.masterGain);
+
+      for (const hz of [480, 620]) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(hz, now + offset);
+        osc.connect(g);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.3);
+      }
+    });
+  }
+
+  public playUnknownCallerStatic(durationSec = 7.5): void {
     this.start();
     if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
     const now = this.ctx.currentTime;
+
+    // Narrowband 300–3100Hz carbon-microphone telephone hiss bed
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     src.loop = true;
 
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1650, now);
-    bp.Q.setValueAtTime(2.6, now);
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(340, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2850, now);
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.095, now + 0.12);
-    g.gain.setValueAtTime(0.085, now + Math.max(0.2, durationSec - 0.15));
+    g.gain.linearRampToValueAtTime(0.065, now + 0.18);
+    g.gain.setValueAtTime(0.058, now + Math.max(0.3, durationSec - 0.2));
     g.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
-    src.connect(bp);
-    bp.connect(g);
+    src.connect(hp);
+    hp.connect(lp);
+    lp.connect(g);
     g.connect(this.masterGain);
     src.start(now);
-    src.stop(now + durationSec + 0.05);
+    src.stop(now + durationSec + 0.06);
+
+    // Subtle vintage landline 60Hz AC mains hum + faint 1840Hz carrier whine
+    const hum = this.ctx.createOscillator();
+    hum.type = 'sine';
+    hum.frequency.setValueAtTime(120, now);
+    const humGain = this.ctx.createGain();
+    humGain.gain.setValueAtTime(0.0001, now);
+    humGain.gain.linearRampToValueAtTime(0.024, now + 0.2);
+    humGain.gain.setValueAtTime(0.022, now + Math.max(0.3, durationSec - 0.2));
+    humGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+    hum.connect(humGain);
+    humGain.connect(this.masterGain);
+    hum.start(now);
+    hum.stop(now + durationSec + 0.05);
   }
 
   public playUnnaturalLaugh(): void {
@@ -1157,8 +1277,8 @@ export class TrainAudioEngine {
       osc.stop(now + s.t + s.d + 0.02);
     });
 
-    // Abrupt line-drop relay click
-    this.triggerRailHit(now + 1.04, 0.26, 2200);
+    // Abrupt line-drop relay click + dead-line pulse
+    this.triggerRailHit(now + 1.04, 0.28, 2200);
   }
 
   // =========================================================================

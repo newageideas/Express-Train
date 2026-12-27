@@ -219,22 +219,46 @@ interface StationTelephoneModalProps {
   ringing: boolean;
   hasTimetableClue: boolean;
   alreadyHeard: boolean;
+  isMuted?: boolean;
+  onPlayDtmf?: (digit: string) => void;
+  onPlayPickup?: () => void;
   onPlayStatic: (durationSec?: number) => void;
   onPlayLaugh: () => void;
+  onPlayHangup?: () => void;
   onCompleteTransmission: (carId: StationCarId) => void;
   onClose: () => void;
 }
 
 const TRANSMISSION_LINES = [
-  { delayMs: 250, text: '[Heavy line static crackles in the earpiece…]', italic: true },
-  { delayMs: 1350, text: "He doesn't make games for free.", italic: false },
-  { delayMs: 3000, text: "He's harvesting your attention.", italic: false },
-  { delayMs: 4650, text: 'We are...', italic: false },
-  { delayMs: 6050, text: '[An unnatural laugh. The transmission cuts out.]', italic: true, laugh: true },
+  { text: '[Receiver lifts — landline hum and crackle…]', italic: true, speak: false },
+  { text: "He doesn't make games for free.", italic: false, speak: true, rate: 0.86, pitch: 0.72 },
+  { text: "He's harvesting your attention.", italic: false, speak: true, rate: 0.84, pitch: 0.68 },
+  { text: 'We are...', italic: false, speak: true, rate: 0.72, pitch: 0.6 },
+  { text: '[An unnatural laugh. The line goes dead.]', italic: true, speak: false, laugh: true },
 ];
 
+function pickTelephoneVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  const preferred = [
+    'Google UK English Male',
+    'Daniel',
+    'Microsoft David',
+    'Alex',
+    'Arthur',
+    'Google US English',
+  ];
+  for (const name of preferred) {
+    const found = voices.find((v) => v.name.includes(name));
+    if (found) return found;
+  }
+  return voices.find((v) => v.lang.toLowerCase().startsWith('en')) ?? voices[0] ?? null;
+}
+
 /**
- * Interactive Platform Telephone & 5 – 10 – 24 Unknown Caller Intercom Transmission.
+ * Interactive Platform Telephone & 5 – 10 – 24 Unknown Caller Intercom Transmission
+ * with authentic DTMF dial tones, landline crackle, and spoken voice synthesis.
  */
 export function StationTelephoneModal({
   open,
@@ -242,8 +266,12 @@ export function StationTelephoneModal({
   ringing,
   hasTimetableClue,
   alreadyHeard,
+  isMuted = false,
+  onPlayDtmf,
+  onPlayPickup,
   onPlayStatic,
   onPlayLaugh,
+  onPlayHangup,
   onCompleteTransmission,
   onClose,
 }: StationTelephoneModalProps) {
@@ -252,55 +280,135 @@ export function StationTelephoneModal({
   const [visibleLineCount, setVisibleLineCount] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
+  const callSessionRef = useRef(0);
 
-  const clearTimers = () => {
+  const stopSpeechAndTimers = () => {
+    callSessionRef.current += 1;
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current = [];
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
   };
 
   useEffect(() => {
     if (!open) {
-      clearTimers();
+      stopSpeechAndTimers();
       setDialed('');
       setPhase('idle');
       setVisibleLineCount(0);
       setErrorMsg(null);
+    } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      // Pre-warm available browser voices so speech begins without delay
+      window.speechSynthesis.getVoices();
     }
-    return () => clearTimers();
+    return () => stopSpeechAndTimers();
   }, [open]);
 
   if (!open) return null;
 
+  const speakLine = (
+    text: string,
+    rate: number,
+    pitch: number,
+    sessionId: number,
+    onDone: () => void,
+  ) => {
+    let finished = false;
+    const finishOnce = () => {
+      if (finished || callSessionRef.current !== sessionId) return;
+      finished = true;
+      onDone();
+    };
+
+    const estimatedMs = Math.max(1700, text.length * 92);
+    const fallbackId = window.setTimeout(finishOnce, estimatedMs + 1400);
+    timersRef.current.push(fallbackId);
+
+    if (isMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      const silentId = window.setTimeout(finishOnce, estimatedMs);
+      timersRef.current.push(silentId);
+      return;
+    }
+
+    try {
+      const utter = new SpeechSynthesisUtterance(text);
+      const voice = pickTelephoneVoice();
+      if (voice) utter.voice = voice;
+      utter.lang = voice?.lang || 'en-US';
+      utter.rate = rate;
+      utter.pitch = pitch;
+      utter.volume = 0.96;
+      utter.onend = () => {
+        window.clearTimeout(fallbackId);
+        finishOnce();
+      };
+      utter.onerror = () => {
+        window.clearTimeout(fallbackId);
+        const id = window.setTimeout(finishOnce, 1200);
+        timersRef.current.push(id);
+      };
+      window.speechSynthesis.speak(utter);
+    } catch {
+      const id = window.setTimeout(finishOnce, estimatedMs);
+      timersRef.current.push(id);
+    }
+  };
+
   const beginTransmission = () => {
-    clearTimers();
+    stopSpeechAndTimers();
+    const sessionId = callSessionRef.current;
     setErrorMsg(null);
     setPhase('transmitting');
-    setVisibleLineCount(0);
-    onPlayStatic(5.9);
+    setVisibleLineCount(1);
+    onPlayPickup?.();
+    onPlayStatic(9.5);
 
-    TRANSMISSION_LINES.forEach((entry, idx) => {
-      const id = window.setTimeout(() => {
-        setVisibleLineCount(idx + 1);
-        if (entry.laugh) {
-          onPlayLaugh();
-          const cutId = window.setTimeout(() => {
-            setPhase('cutout');
-            onCompleteTransmission(carId);
-          }, 1150);
-          timersRef.current.push(cutId);
-        }
-      }, entry.delayMs);
-      timersRef.current.push(id);
-    });
+    const runStep = (idx: number) => {
+      if (callSessionRef.current !== sessionId) return;
+      const entry = TRANSMISSION_LINES[idx];
+      if (!entry) return;
+      setVisibleLineCount(idx + 1);
+
+      if (entry.laugh) {
+        onPlayLaugh();
+        const hangId = window.setTimeout(() => {
+          if (callSessionRef.current !== sessionId) return;
+          onPlayHangup?.();
+          setPhase('cutout');
+          onCompleteTransmission(carId);
+        }, 1150);
+        timersRef.current.push(hangId);
+        return;
+      }
+
+      if (entry.speak) {
+        speakLine(
+          entry.text,
+          entry.rate ?? 0.85,
+          entry.pitch ?? 0.7,
+          sessionId,
+          () => {
+            const pauseId = window.setTimeout(() => runStep(idx + 1), 480);
+            timersRef.current.push(pauseId);
+          },
+        );
+      }
+    };
+
+    const startVoiceId = window.setTimeout(() => runStep(1), 920);
+    timersRef.current.push(startVoiceId);
   };
 
   const handleDigit = (d: string) => {
     if (phase !== 'idle') return;
+    onPlayDtmf?.(d);
     setErrorMsg(null);
     const next = (dialed + d).slice(0, 5);
     setDialed(next);
     if (next === '51024') {
-      beginTransmission();
+      const connectId = window.setTimeout(() => beginTransmission(), 240);
+      timersRef.current.push(connectId);
     } else if (next.length === 5) {
       setErrorMsg('Dead tone — sequence unrecognized. Try clearing and dialing again.');
     }
@@ -334,7 +442,7 @@ export function StationTelephoneModal({
             </div>
             <div className="mt-1 font-mono text-[10px] text-zinc-400">
               {phase === 'transmitting'
-                ? 'Incoming intercom transmission · Unknown caller'
+                ? 'Active call · Unknown caller'
                 : phase === 'cutout'
                   ? 'Line dead · Coin-return chute unlatched'
                   : ringing && !alreadyHeard
@@ -344,9 +452,12 @@ export function StationTelephoneModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              stopSpeechAndTimers();
+              onClose();
+            }}
             aria-label="Hang up telephone"
-            className="flex h-7 w-7 items-center justify-center border border-zinc-700 text-zinc-300 hover:border-amber-300/70 hover:text-amber-200 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center border border-zinc-700 text-zinc-300 hover:border-amber-300/70 hover:text-amber-200 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -374,7 +485,7 @@ export function StationTelephoneModal({
                   <span className="text-amber-300/85">Timetable: [__] – [__] – 24</span>
                 )}
               </div>
-              <div className="border border-zinc-800 bg-[#07090d] px-4 py-2.5 text-center font-mono text-lg tracking-[0.22em] text-amber-200">
+              <div className="border border-zinc-800 bg-[#07090d] px-4 py-2.5 text-center font-mono text-lg tracking-[0.22em] text-amber-200 tabular-nums">
                 {formatDialed(dialed)}
               </div>
 
@@ -386,9 +497,11 @@ export function StationTelephoneModal({
                       type="button"
                       onClick={() => {
                         if (key === 'CLR') {
+                          onPlayDtmf?.('CLR');
                           setDialed('');
                           setErrorMsg(null);
                         } else if (key === 'DIAL') {
+                          onPlayDtmf?.('DIAL');
                           if (dialed === '51024') {
                             beginTransmission();
                           } else {
@@ -414,7 +527,7 @@ export function StationTelephoneModal({
         ) : (
           <div className="mt-5 space-y-3 border border-zinc-800 bg-[#080a0e] p-4">
             <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-amber-300/85">
-              Incoming Intercom Transmission · Unknown Caller
+              Incoming Call · Unknown Caller
             </div>
 
             <div className="min-h-[9.5rem] space-y-2.5 pt-1">
@@ -435,11 +548,14 @@ export function StationTelephoneModal({
             {phase === 'cutout' && (
               <div className="flex items-center justify-between border-t border-zinc-800 pt-3">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                  Carrier lost · Logged to Journal
+                  Line disconnected
                 </span>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={() => {
+                    stopSpeechAndTimers();
+                    onClose();
+                  }}
                   className="flex items-center gap-1.5 border border-zinc-600 bg-zinc-900 px-3.5 py-1.5 font-mono text-[11px] uppercase tracking-wider text-zinc-200 hover:border-amber-300/70 hover:text-amber-100 cursor-pointer whitespace-nowrap"
                 >
                   <PhoneOff className="h-3.5 w-3.5" />

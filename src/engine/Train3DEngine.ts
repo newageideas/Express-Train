@@ -902,7 +902,15 @@ export class Train3DEngine {
     this.callbacks.onAudioChange(next);
   }
 
-  public playTelephoneStatic(durationSec = 1.6): void {
+  public playTelephoneDtmf(digit: string): void {
+    this.audio.playTelephoneDtmf(digit);
+  }
+
+  public playTelephonePickup(): void {
+    this.audio.playTelephonePickup();
+  }
+
+  public playTelephoneStatic(durationSec = 7.5): void {
     this.audio.playUnknownCallerStatic(durationSec);
   }
 
@@ -910,8 +918,30 @@ export class Train3DEngine {
     this.audio.playUnnaturalLaugh();
   }
 
+  public playTelephoneHangup(): void {
+    this.audio.playTelephoneHangup();
+  }
+
   public playTelephoneRing(): void {
     this.audio.playPayphoneRing();
+  }
+
+  /**
+   * Triggered when the player enters 5, 10, 24 (in any order) on Car 5's center keypad panel
+   * between the brake and throttle levers: slams the emergency brake, halts the train, and triggers victory.
+   */
+  public executeStopCodeVictory(): void {
+    this.audio.start();
+    this.resetBlackoutState();
+    this.cabController.setThrottleNotch(0);
+    this.cabController.setTrainBrakeMode('EMERGENCY');
+    this.cabController.setIndependentBrake(1);
+    this.audio.playBrakeScreechToHalt();
+    this.audio.playEmergencyBrake();
+    this.audio.setTrainHalted(true);
+    this.exteriorSpeedMult = 0;
+    this.exterior.setSpeedMultiplier(0);
+    this.dispatch({ type: 'ACTIVATE_FINALE_CONSOLE', forceOverride: true });
   }
 
   public requestPointerLock(): void {

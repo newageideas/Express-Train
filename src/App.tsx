@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  EyeOff,
   Flashlight,
-  Gauge,
   Pause,
   Play,
-  Radio,
-  RotateCcw,
   Settings,
   Volume2,
 } from 'lucide-react';
@@ -24,10 +20,7 @@ import { LocomotiveConsoleOverlay } from './components/LocomotiveConsoleOverlay'
 import { OrbitalChoiceRing } from './components/OrbitalChoiceRing';
 import { PauseExpeditionOverlay } from './components/PauseExpeditionOverlay';
 import { SettingsDrawer } from './components/SettingsDrawer';
-import {
-  requestAtmosphereDirective,
-  type AtmosphereDirective,
-} from './engine/AtmosphereClient';
+import { requestAtmosphereDirective } from './engine/AtmosphereClient';
 import {
   createInitialCreatureState,
   type CreatureState,
@@ -487,17 +480,20 @@ export function App() {
   return (
     <Train3DConsistView
       autoRestoreSaved={resumeOnBoard}
-      onSwitchToCar3={() => setMode('car3_1bit')}
+      onReturnHome={() => {
+        setResumeOnBoard(false);
+        setEntryStage('home');
+      }}
     />
   );
 }
 
 function Train3DConsistView({
   autoRestoreSaved,
-  onSwitchToCar3,
+  onReturnHome,
 }: {
   autoRestoreSaved: boolean;
-  onSwitchToCar3: () => void;
+  onReturnHome: () => void;
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Train3DEngine | null>(null);
@@ -535,11 +531,7 @@ function Train3DConsistView({
   const [savedPayload, setSavedPayload] = useState<NightlineSavePayload | null>(
     () => loadNightlineProgress(),
   );
-  const [resumeBannerDismissed, setResumeBannerDismissed] = useState(false);
   const [lastSavedLabel, setLastSavedLabel] = useState<string | null>(null);
-  const [activeDirective, setActiveDirective] =
-    useState<AtmosphereDirective | null>(null);
-  const [audioCaption, setAudioCaption] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [telephoneModal, setTelephoneModal] = useState<{
     open: boolean;
@@ -608,18 +600,6 @@ function Train3DConsistView({
   }, [preferences]);
 
   useEffect(() => {
-    if (!activeDirective) return;
-    const id = window.setTimeout(() => setActiveDirective(null), 7500);
-    return () => window.clearTimeout(id);
-  }, [activeDirective]);
-
-  useEffect(() => {
-    if (!audioCaption) return;
-    const id = window.setTimeout(() => setAudioCaption(null), 4200);
-    return () => window.clearTimeout(id);
-  }, [audioCaption]);
-
-  useEffect(() => {
     const container = viewportRef.current;
     if (!container) return;
 
@@ -635,11 +615,7 @@ function Train3DConsistView({
         onStationDoorOpen: (evt) => setLastStationHook(evt),
         onCreatureUpdate: (nextCreature) => setCreature(nextCreature),
         onPlayerStatusUpdate: (nextStatus) => setPlayerStatus(nextStatus),
-        onAudioCaption: (caption) => {
-          if (prefsRef.current.audioCaptions) {
-            setAudioCaption(caption);
-          }
-        },
+        onAudioCaption: () => {},
         onAtmosphereRequest: (ctx) => {
           const seq = atmosphereSeqRef.current++;
           void requestAtmosphereDirective(
@@ -650,7 +626,6 @@ function Train3DConsistView({
             seq,
           ).then((directive) => {
             if (cancelled) return;
-            setActiveDirective(directive);
             if (directive.flickerBurst) {
               engineRef.current?.triggerFlickerBurst(1.9);
             }
@@ -693,7 +668,6 @@ function Train3DConsistView({
       const latest = loadNightlineProgress();
       if (latest) {
         engine.restoreSavePayload(latest);
-        setResumeBannerDismissed(true);
       }
     }
 
@@ -775,7 +749,6 @@ function Train3DConsistView({
     const payload = eng.exportSavePayload();
     if (saveNightlineProgress(payload)) {
       setSavedPayload(payload);
-      setResumeBannerDismissed(true);
       setLastSavedLabel('Saved');
       window.setTimeout(() => setLastSavedLabel(null), 2500);
     }
@@ -785,17 +758,26 @@ function Train3DConsistView({
     const latest = loadNightlineProgress() ?? savedPayload;
     if (!latest || !engineRef.current) return;
     engineRef.current.restoreSavePayload(latest);
-    setResumeBannerDismissed(true);
     setSettingsOpen(false);
   };
 
   const handleRestartJourney = () => {
     clearNightlineProgress();
     setSavedPayload(null);
-    setResumeBannerDismissed(true);
     setCabConsoleOpen(false);
     setSettingsOpen(false);
+    setJournalOpen(false);
     engineRef.current?.resetNewJourney();
+  };
+
+  const handleReturnToHome = () => {
+    clearNightlineProgress();
+    setSavedPayload(null);
+    setCabConsoleOpen(false);
+    setSettingsOpen(false);
+    setJournalOpen(false);
+    engineRef.current?.resetNewJourney();
+    onReturnHome();
   };
 
   const handleTogglePause = () => {
@@ -886,7 +868,7 @@ function Train3DConsistView({
   );
   const inCar5 = gameState.currentNodeId === 'car_05';
   const stage = cabSnapshot.transitionVisualStage;
-  const activeCarSpec = CAR_NODES[gameState.currentNodeId];
+  const hasTargetPrompt = Boolean(telemetry.nearPrompt);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#0a0d12] select-none">
@@ -925,7 +907,7 @@ function Train3DConsistView({
         />
       )}
 
-      {/* Minimal Center Aim Dot for Raycast Precision */}
+      {/* Minimal Center Aim Reticle (subtly warms when aimed at an interactive prop, zero screen text) */}
       {!journalOpen &&
         !gameState.paused &&
         !finaleVisible &&
@@ -933,189 +915,70 @@ function Train3DConsistView({
         !playerStatus.isDowned && (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed left-1/2 top-1/2 z-10 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 border border-white/75 bg-transparent"
+            className={`pointer-events-none fixed left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 ${
+              hasTargetPrompt
+                ? 'h-2.5 w-2.5 border border-amber-300 bg-amber-300/35'
+                : 'h-1.5 w-1.5 border border-white/75 bg-transparent'
+            }`}
           />
         )}
 
-      {/* Subtle Diegetic Top-Left Survival Context (No telemetry clutter) */}
-      <div className="pointer-events-none fixed top-4 left-4 z-20 flex flex-col gap-1.5">
-        <div className="flex items-center gap-2.5 border border-zinc-800/90 bg-[#0b0e14]/90 px-3 py-1.5 font-mono text-[11px] text-zinc-200">
-          <span className="text-amber-300">CAR 0{activeCarSpec.index}</span>
-          <span className="text-zinc-500">·</span>
-          <span className="text-zinc-300">{activeCarSpec.name}</span>
-        </div>
-
-        <div className="flex items-center gap-2 font-mono text-[10px]">
-          {playerStatus.isHidden && (
-            <div className="flex items-center gap-1 border border-emerald-400/50 bg-[#081410]/92 px-2 py-0.5 text-emerald-200">
-              <EyeOff className="h-3 w-3" />
-              <span>HIDDEN</span>
-            </div>
-          )}
-          {playerStatus.hasFlashlight && (
-            <div
-              className={`flex items-center gap-1 border px-2 py-0.5 ${
-                playerStatus.flashlightOn
-                  ? 'border-amber-300/60 bg-[#1a150a]/92 text-amber-200'
-                  : playerStatus.isBlackout
-                    ? 'border-amber-300/75 bg-[#1b1408]/95 text-amber-100'
-                    : 'border-zinc-800 bg-[#0b0e14]/88 text-zinc-400'
-              }`}
-            >
-              <Flashlight className="h-3 w-3" />
-              <span>{playerStatus.flashlightOn ? 'ON [F]' : 'OFF [F]'}</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Returning Player Save-Restore Banner */}
-      {savedPayload && !resumeBannerDismissed && !gameState.paused && (
-        <div className="fixed top-20 left-4 z-30 flex items-center gap-3 border border-amber-300/45 bg-[#0c1017]/95 px-3.5 py-2 font-mono text-[11px] text-zinc-200 shadow-lg">
-          <span>
-            Saved journey in Car 0{CAR_NODES[savedPayload.player.carId].index}
-          </span>
-          <button
-            type="button"
-            onClick={handleRestoreProgress}
-            className="flex items-center gap-1 border border-amber-300/70 bg-amber-500/15 px-2.5 py-1 text-amber-100 hover:bg-amber-500/25 cursor-pointer"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>Continue</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setResumeBannerDismissed(true)}
-            className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Atmospheric PA Intercom / Psychological Directive Banner */}
-      {activeDirective && !journalOpen && !finaleVisible && !cabConsoleOpen && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none fixed top-16 left-1/2 z-20 w-[min(92vw,34rem)] -translate-x-1/2 border border-zinc-700/80 bg-[#090c11]/94 px-4 py-2.5 shadow-xl"
-        >
-          <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-amber-300/90">
-            <Radio className="h-3 w-3" />
-            <span>{activeDirective.speaker}</span>
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-zinc-200">
-            {activeDirective.line}
-          </p>
-        </div>
-      )}
-
-      {/* MINIMALIST MICRO-HUD: top-right Car 5 Console toggle, Car 3 1-Bit switch, Play/Pause & Settings icon */}
-      {!gameState.paused && (
+      {/* CLEAN ICON-ONLY MICRO-HUD: Flashlight, Pause, and Settings icon buttons only (zero on-screen text) */}
+      {!gameState.paused && !finaleVisible && !activeVestibuleCutscene && (
         <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
-        {inCar5 && (
           <button
             type="button"
-            onClick={() => setCabConsoleOpen((prev) => !prev)}
-            className={`flex h-9 items-center gap-1.5 border px-2.5 font-mono text-[11px] uppercase tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
-              cabConsoleOpen
-                ? 'border-[#dfb86d] bg-[#3b2c12] text-[#fff0ca]'
-                : 'border-[#7c6133] bg-[#0c1017]/92 text-[#dfb86d] hover:border-[#dfb86d] hover:text-[#fff0ca]'
+            onClick={() => engineRef.current?.toggleFlashlight()}
+            aria-label={playerStatus.flashlightOn ? 'Turn flashlight off' : 'Turn flashlight on'}
+            title={
+              playerStatus.hasFlashlight
+                ? playerStatus.flashlightOn
+                  ? 'Flashlight On [F]'
+                  : 'Flashlight Off [F]'
+                : 'Flashlight (Find in Car 01)'
+            }
+            className={`flex h-10 w-10 items-center justify-center border transition-colors cursor-pointer ${
+              playerStatus.flashlightOn
+                ? 'border-amber-300 bg-amber-500/25 text-amber-200'
+                : playerStatus.isBlackout && playerStatus.hasFlashlight
+                  ? 'border-amber-300/85 bg-[#1b1408]/95 text-amber-200'
+                  : playerStatus.hasFlashlight
+                    ? 'border-zinc-700/85 bg-[#0c1017]/90 text-zinc-200 hover:border-amber-300/75 hover:text-amber-200'
+                    : 'border-zinc-800/80 bg-[#0c1017]/70 text-zinc-500 hover:border-zinc-600'
             }`}
           >
-            <Gauge className="h-3.5 w-3.5" />
-            Cab Console
+            <Flashlight className="h-4 w-4" />
           </button>
-        )}
 
-        <button
-          type="button"
-          onClick={onSwitchToCar3}
-          className="flex h-9 items-center justify-center border border-zinc-700/85 bg-[#0c1017]/92 px-2.5 font-mono text-[11px] uppercase tracking-wide text-zinc-200 hover:border-amber-300/75 hover:text-amber-200 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          Car 3 · 1-Bit
-        </button>
-
-        <button
-          type="button"
-          onClick={handleTogglePause}
-          aria-label={gameState.paused ? 'Resume simulation' : 'Pause simulation'}
-          title={gameState.paused ? 'Resume [P / ESC]' : 'Pause [P / ESC]'}
-          className="flex h-9 w-9 items-center justify-center border border-zinc-700/85 bg-[#0c1017]/92 text-zinc-200 hover:border-amber-300/75 hover:text-amber-200 transition-colors cursor-pointer"
-        >
-          {gameState.paused ? (
-            <Play className="h-4 w-4" />
-          ) : (
-            <Pause className="h-4 w-4" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSettingsOpen((prev) => !prev)}
-          aria-label="Toggle menu and settings"
-          title="Menu & Settings [T]"
-          className={`flex h-9 w-9 items-center justify-center border transition-colors cursor-pointer ${
-            settingsOpen
-              ? 'border-amber-300 bg-amber-500/20 text-amber-200'
-              : 'border-zinc-700/85 bg-[#0c1017]/92 text-zinc-200 hover:border-amber-300/75 hover:text-amber-200'
-          }`}
-        >
-          <Settings className="h-4 w-4" />
-        </button>
-      </div>
-      )}
-
-      {/* Accessibility Audio Cue Caption Strip */}
-      {preferences.audioCaptions &&
-        audioCaption &&
-        !gameState.paused &&
-        !journalOpen &&
-        !finaleVisible && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="pointer-events-none fixed bottom-22 left-1/2 z-20 -translate-x-1/2 border border-zinc-700/80 bg-[#080b10]/92 px-3.5 py-1 font-mono text-[11px] text-zinc-200"
+          <button
+            type="button"
+            onClick={handleTogglePause}
+            aria-label={gameState.paused ? 'Resume' : 'Pause'}
+            title="Pause [P / ESC]"
+            className="flex h-10 w-10 items-center justify-center border border-zinc-700/85 bg-[#0c1017]/90 text-zinc-200 hover:border-amber-300/75 hover:text-amber-200 transition-colors cursor-pointer"
           >
-            {audioCaption}
-          </div>
-        )}
+            {gameState.paused ? (
+              <Play className="h-4 w-4" />
+            ) : (
+              <Pause className="h-4 w-4" />
+            )}
+          </button>
 
-      {/* Contextual Diegetic Target Prompt */}
-      {telemetry.nearPrompt &&
-        !activeVestibuleCutscene &&
-        !gameState.paused &&
-        !gameState.activeDecisionId &&
-        !journalOpen &&
-        !cabConsoleOpen &&
-        !finaleVisible && (
-          <div
-            className={`pointer-events-none fixed bottom-7 left-1/2 z-20 -translate-x-1/2 px-4 py-2 text-center ${
-              preferences.highContrastPrompts
-                ? 'border-2 border-amber-200 bg-black text-white'
-                : 'border border-amber-200/40 bg-[#0b0e14]/92'
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            aria-label="Settings"
+            title="Settings [T]"
+            className={`flex h-10 w-10 items-center justify-center border transition-colors cursor-pointer ${
+              settingsOpen
+                ? 'border-amber-300 bg-amber-500/20 text-amber-200'
+                : 'border-zinc-700/85 bg-[#0c1017]/90 text-zinc-200 hover:border-amber-300/75 hover:text-amber-200'
             }`}
           >
-            <div className="text-xs font-medium text-zinc-100">
-              {telemetry.nearPrompt.label}
-            </div>
-            <div className="mt-0.5 font-mono text-[10px] text-amber-200/90">
-              {telemetry.nearPrompt.actionHint}
-            </div>
-          </div>
-        )}
-
-      {/* Subtle Flashlight Prompt in Pitch Blackout if player owns flashlight but has it OFF */}
-      {playerStatus.isBlackout &&
-        playerStatus.hasFlashlight &&
-        !playerStatus.flashlightOn &&
-        !gameState.paused &&
-        !journalOpen &&
-        !activeVestibuleCutscene && (
-          <div className="pointer-events-none fixed bottom-16 left-1/2 z-20 -translate-x-1/2 border border-amber-300/45 bg-[#0a0c10]/90 px-3.5 py-1.5 font-mono text-[11px] tracking-wider text-amber-200/90">
-            Press [F] for Flashlight
-          </div>
-        )}
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Live Interactive 5-Car Horror Pause Screen */}
       {gameState.paused &&
@@ -1139,12 +1002,14 @@ function Train3DConsistView({
           />
         )}
 
-      {/* Photorealistic Tactile Car 5 Locomotive Instrument Console */}
+      {/* Photorealistic Tactile Car 5 Locomotive Instrument Console with Center 5-10-24 Keypad */}
       <LocomotiveConsoleOverlay
         open={cabConsoleOpen && inCar5 && !finaleVisible}
         snapshot={cabSnapshot}
         controller={getLayer5TransitionController()}
         inventoryCount={gameState.inventory.length}
+        onPlayKeyBeep={(digit) => engineRef.current?.playTelephoneDtmf(digit)}
+        onStopCodeVictory={() => engineRef.current?.executeStopCodeVictory()}
         onClose={() => setCabConsoleOpen(false)}
       />
 
@@ -1215,15 +1080,19 @@ function Train3DConsistView({
         onClose={() => setActiveNoteId(null)}
       />
 
-      {/* Interactive Platform Telephone & 5 – 10 – 24 Unknown Caller Intercom Transmission */}
+      {/* Interactive Platform Telephone & 5 – 10 – 24 Unknown Caller Spoken Call */}
       <StationTelephoneModal
         open={telephoneModal.open}
         carId={telephoneModal.carId}
         ringing={telephoneModal.ringing}
         hasTimetableClue={gameState.inventory.includes('timetable_card_24')}
         alreadyHeard={gameState.unknownCallerHeard}
+        isMuted={isMuted}
+        onPlayDtmf={(digit) => engineRef.current?.playTelephoneDtmf(digit)}
+        onPlayPickup={() => engineRef.current?.playTelephonePickup()}
         onPlayStatic={(dur) => engineRef.current?.playTelephoneStatic(dur)}
         onPlayLaugh={() => engineRef.current?.playTelephoneLaugh()}
+        onPlayHangup={() => engineRef.current?.playTelephoneHangup()}
         onCompleteTransmission={(carId) => {
           engineRef.current?.dispatch({
             type: 'COMPLETE_UNKNOWN_CALLER',
@@ -1235,12 +1104,10 @@ function Train3DConsistView({
         }
       />
 
-      {/* Car 5 Finale Resolution Overlay */}
+      {/* Car 5 Victory Ending Screen (Returns cleanly to Home Screen or Play Again) */}
       <FinaleOverlay
         state={gameState}
-        onDismiss={() =>
-          engineRef.current?.dispatch({ type: 'DISMISS_FINALE_OVERLAY' })
-        }
+        onReturnHome={handleReturnToHome}
         onReset={handleRestartJourney}
       />
 

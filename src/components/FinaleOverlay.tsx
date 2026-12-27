@@ -1,111 +1,95 @@
-import { RotateCcw, ShieldCheck, Eye, X } from 'lucide-react';
-import {
-  FINALE_ENDINGS,
-  computeFinaleEvaluation,
-  type GameState,
-} from '../engine/gameReducer';
+import { Home, RotateCcw } from 'lucide-react';
+import { type GameState } from '../engine/gameReducer';
 
 interface FinaleOverlayProps {
   state: GameState;
-  onDismiss: () => void;
+  onReturnHome: () => void;
   onReset: () => void;
 }
 
 export function FinaleOverlay({
   state,
-  onDismiss,
+  onReturnHome,
   onReset,
 }: FinaleOverlayProps) {
   if (!state.finaleEnding || !state.flags.finaleOverlayVisible) return null;
 
-  const ending = FINALE_ENDINGS[state.finaleEnding];
-  const evalFin = computeFinaleEvaluation(state);
+  const journalsCollected = state.inventory.length;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080c]/88 p-4 sm:p-8">
-      <div className="w-full max-w-2xl border border-zinc-700 bg-[#0d1117] text-zinc-100 shadow-2xl">
-        <div className="flex items-start justify-between border-b border-zinc-800 px-6 py-4">
-          <div>
-            <div className="font-mono text-[10px] uppercase tracking-widest text-amber-300">
-              Car 05 · Engine / Command Cab Resolution
-            </div>
-            <h2 className="mt-1 text-base font-semibold text-zinc-50">
-              {ending.title}
-            </h2>
-            <p className="mt-0.5 font-mono text-[11px] text-zinc-400">
-              {ending.subtitle}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="p-1 text-zinc-400 hover:text-white cursor-pointer"
-            aria-label="Continue inspecting cab"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="You Stopped the Train — Journey Complete"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#040609]/92 p-6 sm:p-10"
+    >
+      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0c1016] text-zinc-100 shadow-[0_32px_96px_-16px_rgba(0,0,0,0.94)]">
+        {/* Top warm brass hairline highlight */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none h-px w-full bg-gradient-to-r from-transparent via-amber-200/55 to-transparent"
+        />
 
-        {/* Combinatorial 5-Car Score Summary */}
-        <div className="grid grid-cols-4 gap-2 border-b border-zinc-800 bg-[#0a0d12] px-6 py-3 font-mono text-[11px]">
-          <div>
-            <div className="text-[10px] text-zinc-500">CONSIST TOTAL</div>
-            <div className="font-semibold text-emerald-400">
-              {evalFin.totalScore} / {evalFin.threshold}
-            </div>
+        <div className="px-8 pt-10 pb-8 sm:px-10 sm:pt-12 sm:pb-9">
+          {/* Quiet unboxed metadata header */}
+          <div className="flex flex-wrap items-center gap-x-2 text-xs font-medium tracking-wide text-amber-200/85">
+            <span>Nightline 05</span>
+            <span aria-hidden="true" className="text-zinc-600">
+              ·
+            </span>
+            <span className="text-zinc-400">End of the Line</span>
           </div>
-          <div>
-            <div className="text-[10px] text-zinc-500">INTEL WEIGHT</div>
-            <div className="text-zinc-200">+{evalFin.intelScore}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-zinc-500">TOOL / KEY</div>
-            <div className="text-zinc-200">+{evalFin.mechanicalScore}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-zinc-500">BOILER VALVES</div>
-            <div className="text-zinc-200">+{evalFin.valveBonus}</div>
-          </div>
-        </div>
 
-        {/* Dual-Layer World-Fact vs Perceived Epilogue */}
-        <div className="grid grid-cols-1 divide-y divide-zinc-800 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-          <div className="p-5">
-            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-emerald-300">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>World-Fact Epilogue</span>
-            </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-zinc-200">
-              {ending.worldFactEpilogue}
-            </p>
-          </div>
-          <div className="bg-[#121016] p-5">
-            <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-amber-300">
-              <Eye className="h-3.5 w-3.5" />
-              <span>Perceived Epilogue</span>
-            </div>
-            <p className="mt-2.5 text-xs italic leading-relaxed text-amber-100/90">
-              “{ending.perceivedEpilogue}”
-            </p>
-          </div>
-        </div>
+          {/* Primary Victory Headline */}
+          <h1 className="mt-4 font-serif text-3xl font-semibold tracking-tight text-zinc-50 sm:text-4xl text-balance">
+            The Train Has Stopped
+          </h1>
 
-        <div className="flex items-center justify-end gap-3 border-t border-zinc-800 px-6 py-3.5">
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="border border-zinc-700 bg-zinc-900 px-4 py-1.5 font-mono text-xs text-zinc-200 hover:border-zinc-500 cursor-pointer"
-          >
-            Inspect Command Cab
-          </button>
-          <button
-            type="button"
-            onClick={onReset}
-            className="flex items-center gap-1.5 border border-amber-300/80 bg-amber-500/15 px-4 py-1.5 font-mono text-xs text-amber-100 hover:bg-amber-500/25 cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset 5-Car Run</span>
-          </button>
+          {/* Concise Atmospheric Epilogue */}
+          <p className="mt-5 text-[15px] leading-relaxed text-zinc-300">
+            The 5–10–24 override locked the air brakes down the entire consist.
+            Steel shrieked against frozen rail until the headlights settled into
+            stillness—and for the first time tonight, the loop did not pull you
+            back to Car 01.
+          </p>
+
+          <p className="mt-3 text-sm leading-relaxed text-zinc-400">
+            Outside the dark cab glass, the snow falls straight down in quiet
+            air. You survived Nightline 05.
+          </p>
+
+          {/* Clean unboxed run summary metadata */}
+          <div className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.08] pt-5 text-xs text-zinc-400 tabular-nums">
+            <span>5 of 5 Cars Cleared</span>
+            <span aria-hidden="true" className="text-zinc-600">
+              ·
+            </span>
+            <span>Stop Code 5–10–24</span>
+            <span aria-hidden="true" className="text-zinc-600">
+              ·
+            </span>
+            <span>{journalsCollected} Items Recovered</span>
+          </div>
+
+          {/* Primary & Secondary Actions */}
+          <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
+            <button
+              type="button"
+              onClick={onReset}
+              className="flex items-center justify-center gap-2 rounded-xl border border-white/[0.14] bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-zinc-200 transition-colors duration-150 hover:bg-white/[0.1] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Play Again</span>
+            </button>
+            <button
+              type="button"
+              onClick={onReturnHome}
+              className="flex items-center justify-center gap-2 rounded-xl bg-amber-200 px-6 py-2.5 text-sm font-semibold text-zinc-950 transition-colors duration-150 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 cursor-pointer whitespace-nowrap"
+            >
+              <Home className="h-4 w-4" />
+              <span>Return to Home</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
