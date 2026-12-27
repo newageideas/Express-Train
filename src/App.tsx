@@ -64,6 +64,9 @@ import {
 } from './engine/Train3DEngine';
 import { Car3BoilerPrototype } from './car3-1bit/Car3BoilerPrototype';
 
+const BOARD_TRAIN_CUTSCENE_SRC =
+  '/assets/aistudio/gemini_generated_video_3c0289c0_bc56f015.mp4';
+
 const VESTIBULE_CUTSCENE_SRC: Record<VestibuleCutsceneId, string> = {
   car1_to_car2: '/assets/aistudio/gemini_generated_video_b2c649f5_7ab802e6.mp4',
   car2_to_car3: '/assets/aistudio/gemini_generated_video_1132d726_1f56c837.mp4',
@@ -71,6 +74,19 @@ const VESTIBULE_CUTSCENE_SRC: Record<VestibuleCutsceneId, string> = {
   car4_sleeper_lunge:
     '/assets/aistudio/gemini_generated_video_cfe529e0_d49134f5.mp4',
 };
+
+/** Immediately flushes the HTML5 media decoder & VRAM buffer so finished videos never slow down Three.js gameplay. */
+function releaseVideoMemory(vid: HTMLVideoElement | null): void {
+  if (!vid) return;
+  vid.pause();
+  vid.muted = true;
+  vid.volume = 0;
+  vid.removeAttribute('src');
+  while (vid.firstChild) {
+    vid.removeChild(vid.firstChild);
+  }
+  vid.load();
+}
 
 const INITIAL_TELEMETRY: PlayerTelemetry = {
   x: -11.0,
@@ -102,15 +118,20 @@ const INITIAL_PLAYER_STATUS: PlayerSurvivalStatus = {
 
 export function App() {
   const [mode, setMode] = useState<'car3_1bit' | 'consist_3d'>('consist_3d');
-  const [entryStage, setEntryStage] = useState<'intro' | 'home' | 'playing'>('intro');
+  const [entryStage, setEntryStage] = useState<
+    'intro' | 'home' | 'boarding' | 'playing'
+  >('intro');
   const [introFading, setIntroFading] = useState(false);
   const [videoMutedFallback, setVideoMutedFallback] = useState(false);
   const [videoBlockedFallback, setVideoBlockedFallback] = useState(false);
+  const [boardingMutedFallback, setBoardingMutedFallback] = useState(false);
+  const [boardingBlockedFallback, setBoardingBlockedFallback] = useState(false);
   const [homeWhisper, setHomeWhisper] = useState<string | null>(null);
   const [resumeOnBoard, setResumeOnBoard] = useState(false);
   const [homeLoopVideoReady, setHomeLoopVideoReady] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const boardingVideoRef = useRef<HTMLVideoElement | null>(null);
   const fadeTimerRef = useRef<number | null>(null);
   const existingSave = loadNightlineProgress();
 
@@ -137,9 +158,17 @@ export function App() {
     setIntroFading(true);
     if (fadeTimerRef.current !== null) window.clearTimeout(fadeTimerRef.current);
     fadeTimerRef.current = window.setTimeout(() => {
+      releaseVideoMemory(videoRef.current);
       setEntryStage('home');
       setIntroFading(false);
     }, 800);
+  };
+
+  const completeBoardingCutscene = () => {
+    releaseVideoMemory(boardingVideoRef.current);
+    setBoardingMutedFallback(false);
+    setBoardingBlockedFallback(false);
+    setEntryStage('playing');
   };
 
   useEffect(() => {
@@ -177,6 +206,38 @@ export function App() {
     };
   }, [entryStage]);
 
+  // Play Board Train wake-up cutscene once when Board Train is clicked, then start Car 1 immediately on ended
+  useEffect(() => {
+    if (entryStage !== 'boarding') return;
+    const vid = boardingVideoRef.current;
+    if (!vid) return;
+
+    let cancelled = false;
+    const startBoarding = async () => {
+      try {
+        vid.currentTime = 0;
+        vid.volume = 1;
+        vid.muted = false;
+        await vid.play();
+      } catch {
+        if (cancelled) return;
+        try {
+          vid.muted = true;
+          setBoardingMutedFallback(true);
+          await vid.play();
+        } catch {
+          if (!cancelled) setBoardingBlockedFallback(true);
+        }
+      }
+    };
+    void startBoarding();
+
+    return () => {
+      cancelled = true;
+      releaseVideoMemory(vid);
+    };
+  }, [entryStage]);
+
   useEffect(() => {
     if (!homeWhisper) return;
     const id = window.setTimeout(() => setHomeWhisper(null), 5000);
@@ -185,6 +246,69 @@ export function App() {
 
   if (mode === 'car3_1bit') {
     return <Car3BoilerPrototype onSwitchTo3D={() => setMode('consist_3d')} />;
+  }
+
+  if (entryStage === 'boarding') {
+    return (
+      <div
+        className="fixed inset-0 z-[100] flex h-screen w-screen items-center justify-center overflow-hidden bg-black select-none"
+        aria-label="Boarding Nightline 05 Cutscene"
+      >
+        <video
+          ref={boardingVideoRef}
+          src={BOARD_TRAIN_CUTSCENE_SRC}
+          autoPlay
+          playsInline
+          preload="auto"
+          onEnded={completeBoardingCutscene}
+          onError={completeBoardingCutscene}
+          className="block h-full w-full bg-black object-cover"
+        />
+
+        {boardingBlockedFallback && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/70">
+            <button
+              type="button"
+              onClick={() => {
+                const v = boardingVideoRef.current;
+                if (!v) return;
+                v.muted = false;
+                setBoardingMutedFallback(false);
+                setBoardingBlockedFallback(false);
+                void v.play().catch(() => completeBoardingCutscene());
+              }}
+              className="border border-[#d8b46d]/80 bg-[#140e08]/92 px-7 py-3 font-mono text-xs uppercase tracking-[0.24em] text-[#f5e6c8] hover:bg-[#251a0f] cursor-pointer whitespace-nowrap"
+            >
+              Play Sequence
+            </button>
+          </div>
+        )}
+
+        {boardingMutedFallback && !boardingBlockedFallback && (
+          <button
+            type="button"
+            onClick={() => {
+              if (boardingVideoRef.current) {
+                boardingVideoRef.current.muted = false;
+                setBoardingMutedFallback(false);
+              }
+            }}
+            className="absolute bottom-6 left-6 flex items-center gap-2 border border-white/25 bg-black/65 px-3.5 py-2 font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-200 hover:border-amber-300/75 hover:text-amber-100 cursor-pointer whitespace-nowrap"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            <span>Unmute</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={completeBoardingCutscene}
+          className="absolute bottom-6 right-6 border border-white/25 bg-black/65 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-200 transition-colors hover:border-amber-300/75 hover:text-amber-100 cursor-pointer whitespace-nowrap"
+        >
+          Skip
+        </button>
+      </div>
+    );
   }
 
   if (entryStage !== 'playing') {
@@ -258,7 +382,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   setResumeOnBoard(false);
-                  setEntryStage('playing');
+                  setEntryStage('boarding');
                 }}
                 className="border border-[#d8b46d] bg-[#1b130b]/92 px-8 py-3 font-mono text-xs uppercase tracking-[0.24em] text-[#f8ebd0] transition-colors hover:bg-[#2c1f11] cursor-pointer whitespace-nowrap"
               >
@@ -428,17 +552,13 @@ function Train3DConsistView({
     new URLSearchParams(window.location.search).get('dev') === '1';
 
   const stopVestibuleVideoAudio = () => {
-    const vid = vestibuleVideoRef.current;
-    if (!vid) return;
-    vid.pause();
-    vid.muted = true;
-    vid.volume = 0;
+    releaseVideoMemory(vestibuleVideoRef.current);
   };
 
   const handleVestibuleCutsceneEnded = () => {
     if (!activeVestibuleCutsceneRef.current) return;
     activeVestibuleCutsceneRef.current = null;
-    // Immediately stop/mute any overlapping transition video audio so the hard cut stays intact
+    // Immediately stop/mute audio and flush video decoder memory so the hard cut stays crisp and WebGL stays fast
     stopVestibuleVideoAudio();
     // Strictly execute scene swap (unmount previous car, mount preloaded next car) on video ended
     engineRef.current?.completeVestibuleCutsceneSwap();
@@ -472,9 +592,7 @@ function Train3DConsistView({
 
     return () => {
       cancelled = true;
-      vid.pause();
-      vid.muted = true;
-      vid.volume = 0;
+      releaseVideoMemory(vid);
     };
   }, [activeVestibuleCutscene]);
 
