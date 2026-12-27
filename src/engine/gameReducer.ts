@@ -314,6 +314,7 @@ export type GameAction =
       flagKey:
         | 'transitionPlayed_car2_to_car3'
         | 'transitionPlayed_car3_to_car4'
+        | 'transitionPlayed_car4_to_car5'
         | 'eventPlayed_car4_sleeper_lunge';
     }
   | { type: 'SET_MESSAGE'; message: string };
@@ -418,12 +419,12 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
   passenger_manifest_c1: {
     id: 'passenger_manifest_c1',
     carId: 'car_01',
-    label: 'Missing Passenger Manifest',
+    label: 'Leather Journal — Manifest Note',
     tag: 'item_intel',
     weight: 20,
-    position: [-6.4, 0.88, 1.08],
+    position: [-6.46, 0.77, 1.05],
     worldFact:
-      'Leather-bound Car 1 manifest listing four Pullman tickets punched at departure—Seat 04 is crossed out in pencil with the note: "Do not open Car 4 Berth 03 after midnight."',
+      'Light-brown leather-bound Pullman manifest journal on the starboard marble table: Seat 04 is crossed out in pencil with the warning — "Do not open Car 4 Berth 03 after midnight."',
     perceivedDistortion:
       'A fifth signature appears faintly in damp ink at the bottom margin, written from the opposite direction.',
   },
@@ -478,27 +479,27 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
   pressure_gauge_c3: {
     id: 'pressure_gauge_c3',
     carId: 'car_03',
-    label: 'Boiler Pressure Chart',
+    label: 'Leather Journal — Boiler Engineer Note',
     tag: 'item_intel',
     weight: 25,
-    position: [-7.2, 1.15, -1.2],
+    position: [-7.2, 1.15, -1.48],
     worldFact:
-      'Engineering plate specifying Car 3 wide-body width (3.6 m), central boiler bounds (X -5..+5), and 2-of-3 relief valve bleed threshold.',
+      'Light-brown leather-bound boiler log left on the port bulkhead ledge noting the 2-of-3 steam relief valve threshold and warning to stay off the loud upper catwalk when the knocking starts.',
     perceivedDistortion:
-      'The pressure needle on the diagram is drawn in soot—pointing steadily toward the crawlspace behind you.',
+      'The pressure needle sketched inside the margin is drawn in soot—pointing steadily toward the crawlspace behind you.',
   },
   // Car 4: Sleeper / Berths Car + Curved Rear Corner Bar items
   bar_back_tool_c4: {
     id: 'bar_back_tool_c4',
     carId: 'car_04',
-    label: 'Corner Bar Coupler Pin Wrench',
+    label: 'Leather Journal — Rear Lounge Note',
     tag: 'item_tool',
     weight: 25,
-    position: [-7.0, 1.0, -1.42],
+    position: [-7.0, 1.10, -0.39],
     worldFact:
-      'Forged brake-coupler spanner tucked behind the Car 4 curved half-moon rear lounge bar.',
+      'Light-brown leather-bound steward journal resting on the Car 4 curved rear corner bar counter, detailing the brake coupler pin and warning never to step onto the platform a second time.',
     perceivedDistortion:
-      'Cold condensation drips off the handle in a steady rhythm even though the bar sink is bone-dry.',
+      'Cold condensation beads along the leather spine even though the marble bar beneath it is bone-dry.',
   },
   pillow_note_c4: {
     id: 'pillow_note_c4',
@@ -508,21 +509,21 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
     weight: 25,
     position: [-2.75, 1.04, -1.32],
     worldFact:
-      'Folded conductor slip hidden beneath Cabin 01 pillow detailing Car 5 command cab transponder sequence.',
+      'Folded conductor slip hidden beneath Cabin 01 pillow warning to crawl beneath the berth with the flashlight dark whenever it enters the corridor.',
     perceivedDistortion:
       'The pillow indentation is still pressed down, warm as if a head lifted away just before the door slid open.',
   },
   dining_key_c4: {
     id: 'dining_key_c4',
     carId: 'car_04',
-    label: 'Sleeper Steward Master Keyring',
+    label: 'Sleeper Steward Master Key',
     tag: 'item_key',
     weight: 30,
-    position: [2.22, 0.92, -0.45],
+    position: [2.22, 0.94, -0.45],
     worldFact:
-      'Master berth and locomotive bulkhead keyring recovered from the fold-down brass desk inside Car 4 Cabin 02.',
+      'Machined antique brass master berth and locomotive bulkhead key recovered from the fold-down desk inside Car 4 Cabin 02.',
     perceivedDistortion:
-      'Every key tag is stamped with Car 04, even though five cars are coupled along the consist.',
+      'Every key groove is stamped with Car 04, even though five cars are coupled along the consist.',
   },
   berth_token_c4: {
     id: 'berth_token_c4',
@@ -539,26 +540,26 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
   route_chart_c4: {
     id: 'route_chart_c4',
     carId: 'car_04',
-    label: 'Midnight Signal Timetable',
+    label: 'Leather Journal — Midnight Timetable Note',
     tag: 'item_intel',
     weight: 25,
-    position: [9.22, 0.92, -0.45],
+    position: [9.22, 0.81, -0.45],
     worldFact:
-      'Printed railway timetable resting on Cabin 04 fold-down desk listing five mileposts into the terminal siding.',
+      'Light-brown leather-bound timetable journal resting on Cabin 04 fold-down desk; every departure timestamp after midnight has been scraped away with a blade.',
     perceivedDistortion:
-      'All departure timestamps after midnight have been neatly scraped off the paper with a blade.',
+      'Beneath the scratched paper fibers, three station code boxes remain pressed into the next page.',
   },
   cab_breaker_c5: {
     id: 'cab_breaker_c5',
     carId: 'car_05',
-    label: 'Locomotive Aux Breaker Fuse',
+    label: 'Leather Journal — Operator Cab Note',
     tag: 'item_tool',
     weight: 25,
-    position: [-2.0, 1.15, -1.35],
+    position: [-2.0, 0.48, -1.52],
     worldFact:
-      'High-amperage copper cartridge fuse mounted along the Car 5 port access catwalk busbar.',
+      'Light-brown leather-bound operator journal resting on the weathered blue Car 5 subway bench, recording the 5–10–24 station line and emergency cab breaker sequence.',
     perceivedDistortion:
-      'The glass tube hums softly at the exact pitch of the receding overhead signal lamps.',
+      'The ink smells faintly of ozone and wet iron, matching the sparking fluorescent tubes overhead.',
   },
   station_key_c2: {
     id: 'station_key_c2',
@@ -671,6 +672,15 @@ export const ITEM_CATALOG: Record<string, CombinatorialItemDef> = {
 };
 
 export const NOTE_CATALOG: Record<string, NoteEntryDef> = {
+  passenger_manifest_c1: {
+    id: 'passenger_manifest_c1',
+    code: 'MANIFEST NOTE',
+    author: 'Car 01 Pullman Register',
+    locationLabel: 'Car 01 · Starboard Marble Table',
+    carId: 'car_01',
+    body: 'Do not open Car 4 Berth 03 after midnight. Four tickets were punched at departure — Seat 04 was never supposed to board.',
+    annotation: 'Counts toward unlocking the Car 02 forward bulkhead (+20 intel).',
+  },
   note_01_passenger: {
     id: 'note_01_passenger',
     code: 'NOTE 01',
@@ -716,6 +726,24 @@ export const NOTE_CATALOG: Record<string, NoteEntryDef> = {
     body: "The power problem isn't electrical. I disconnected the whole panel. The knocking continued. It's manipulating the molecules.",
     annotation: 'The breaker box sits immediately beside this page.',
   },
+  pressure_gauge_c3: {
+    id: 'pressure_gauge_c3',
+    code: 'BOILER NOTE',
+    author: 'Boiler Engineer',
+    locationLabel: 'Car 03 · Port Boiler Bulkhead Ledge',
+    carId: 'car_03',
+    body: "Bleed at least two of the three steam relief valves before trying the Car 4 bulkhead. Stay off the upper catwalk when it knocks — the steel grates carry every footstep.",
+    annotation: 'Use the lower pipe crawlspace (Z −1.05) to stay quiet while bleeding valves (+25 intel).',
+  },
+  bar_back_tool_c4: {
+    id: 'bar_back_tool_c4',
+    code: 'LOUNGE NOTE',
+    author: 'Night Steward',
+    locationLabel: 'Car 04 · Curved Rear Lounge Bar',
+    carId: 'car_04',
+    body: 'The first time the side doors open, you can step onto the platform and come back. If you step off a second time, the train keeps moving without your body.',
+    annotation: 'Coupler override note · Counts toward unlocking the Car 5 forward bulkhead (+25 tool).',
+  },
   note_04_suitcase: {
     id: 'note_04_suitcase',
     code: 'NOTE 04',
@@ -723,6 +751,43 @@ export const NOTE_CATALOG: Record<string, NoteEntryDef> = {
     locationLabel: 'Car 04 · Inside an abandoned suitcase',
     carId: 'car_04',
     body: "Don't Exit the Second time?",
+  },
+  pillow_note_c4: {
+    id: 'pillow_note_c4',
+    code: 'PILLOW NOTE',
+    author: 'Berth 01 Sleeper',
+    locationLabel: 'Car 04 · Beneath Cabin 01 Pillow',
+    carId: 'car_04',
+    body: 'If it enters the corridor, drop low and slide beneath the berth. Keep the flashlight dark until it passes the glass.',
+    annotation: 'Crouch [C] to crawl under any cabin lower bunk for full cover (+25 intel).',
+  },
+  route_chart_c4: {
+    id: 'route_chart_c4',
+    code: 'TIMETABLE NOTE',
+    author: 'Sleeper Cabin 04 Desk',
+    locationLabel: 'Car 04 · Cabin 04 Fold-Down Desk',
+    carId: 'car_04',
+    body: 'Every timestamp after midnight has been scraped off the schedule. Five cars coupled in the dark, and the station digits are split between Car 4 and the subway alcoves ahead.',
+    annotation: 'Combine the Car 4 [__]–[__]–24 journal with the Car 5 alcove markings (+25 intel).',
+  },
+  timetable_card_24: {
+    id: 'timetable_card_24',
+    code: 'TIMETABLE 24',
+    author: 'Nightline 05 Dispatch',
+    locationLabel: 'Car 04 · Corridor Wall Ledge',
+    carId: 'car_04',
+    body: 'EXTERIOR STATION INTERCOM LINE — DIAL SEQUENCE:\n[  ██  ]  —  [  ██  ]  —  [  24  ]',
+    annotation: 'Two numerals were scrawled onto the darkened alcoves ahead in Car 05.',
+    isTimetableCard: true,
+  },
+  cab_breaker_c5: {
+    id: 'cab_breaker_c5',
+    code: 'CAB NOTE',
+    author: 'Last Operator',
+    locationLabel: 'Car 05 · Port Subway Commuter Bench',
+    carId: 'car_05',
+    body: "5 — 10 — 24. Scratched above the glass so I wouldn't forget the line. If you reach the dark cab ahead, pull the emergency brake — don't let the throttle carry us back to the start.",
+    annotation: 'Grants Auxiliary Cab Override toward the Car 5 Conductor Controls (+25 tool).',
   },
   note_05_final: {
     id: 'note_05_final',
@@ -733,16 +798,6 @@ export const NOTE_CATALOG: Record<string, NoteEntryDef> = {
     body: "I'm adding another line, to remember the times. I've tried to find a way back to society.",
     hasTallyMarks: true,
     tallyCount: 47,
-  },
-  timetable_card_24: {
-    id: 'timetable_card_24',
-    code: 'TIMETABLE CARD',
-    author: 'Nightline 05 Dispatch',
-    locationLabel: 'Car 04 · Corridor Wall Clip',
-    carId: 'car_04',
-    body: 'EXTERIOR STATION INTERCOM LINE — DIAL SEQUENCE:\n[  ██  ]  —  [  ██  ]  —  [  24  ]',
-    annotation: 'Two numerals were scrawled onto the darkened alcoves ahead in Car 05.',
-    isTimetableCard: true,
   },
 };
 
@@ -1069,7 +1124,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c1_front_v', kind: 'vestibule', label: 'Front Marble Vestibule', xRange: [10.0, 12.5], zRange: [-1.85, 1.85] },
     ],
     hotspots: [
-      { id: 'hs_c1_manifest', label: 'Inspect Missing Passenger Manifest (+20 intel)', actionHint: 'Click or press [E]', position: [-6.4, 0.88, 1.08], kind: 'item', itemId: 'passenger_manifest_c1' },
+      { id: 'hs_c1_manifest', label: 'Leather Journal — Manifest Note (+20 intel)', actionHint: 'Marble Table · Click or press [E] to Grab & Read', position: [-6.46, 0.77, 1.05], kind: 'item', itemId: 'passenger_manifest_c1' },
       { id: 'hs_c1_note_01', label: 'Leather Journal — Note 01 (+25 intel)', actionHint: 'Under Seat · Click or press [E] to Grab & Read', position: [-4.4, 0.36, -1.05], kind: 'item', itemId: 'note_01_passenger' },
       { id: 'hs_c1_flashlight', label: 'Pick up Flashlight', actionHint: 'Click or press [E]', position: [-2.26, 0.77, -0.89], kind: 'item', itemId: 'flashlight' },
       { id: 'hs_c1_master_key', label: 'Pick up Master Key', actionHint: 'Click or press [E]', position: [0.8, 0.96, 1.05], kind: 'item', itemId: 'master_key' },
@@ -1131,7 +1186,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
     hotspots: [
       { id: 'hs_c3_note_03', label: 'Leather Journal — Note 03 (+25 intel)', actionHint: 'Beside Panel · Click or press [E] to Grab & Read', position: [-8.35, 1.18, 1.48], kind: 'item', itemId: 'note_03_maintenance' },
       { id: 'hs_c3_breaker', label: 'Car 3 Electrical Breaker Panel', actionHint: 'Click or press [E] to Restore Door Power', position: [-8.35, 1.52, 1.62], kind: 'breaker_panel' },
-      { id: 'hs_c3_chart', label: 'Boiler Pressure Chart (+25 intel)', actionHint: 'Double-click or press [E]', position: [-7.2, 1.15, -1.2], kind: 'item', itemId: 'pressure_gauge_c3' },
+      { id: 'hs_c3_chart', label: 'Leather Journal — Boiler Note (+25 intel)', actionHint: 'Port Wall Ledge · Click or press [E] to Grab & Read', position: [-7.2, 1.15, -1.48], kind: 'item', itemId: 'pressure_gauge_c3' },
       { id: 'hs_c3_valve_rear', label: 'Steam Relief Valve 01 (Rear Manifold)', actionHint: 'Double-click or press [E] to Bleed', position: [-7.2, 1.35, 1.48], kind: 'valve', valveId: 'valve_rear' },
       { id: 'hs_c3_valve_mid', label: 'Steam Relief Valve 02 (Crawlspace Sub-Floor)', actionHint: 'Double-click or press [E] to Bleed', position: [0.0, 0.88, -1.52], kind: 'valve', valveId: 'valve_mid_lower' },
       { id: 'hs_c3_valve_front', label: 'Steam Relief Valve 03 (Forward Catwalk)', actionHint: 'Double-click or press [E] to Bleed', position: [7.0, 1.35, 1.48], kind: 'valve', valveId: 'valve_front' },
@@ -1163,10 +1218,10 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c4_front_v', kind: 'vestibule', label: 'Front Vestibule', xRange: [10.0, 12.5], zRange: [-1.85, 1.85] },
     ],
     hotspots: [
-      // Behind curved rear corner bar
-      { id: 'hs_c4_bar_tool', label: 'Corner Bar Coupler Pin Wrench (+25 tool)', actionHint: 'Slip behind curved bar · Double-click or [E]', position: [-7.0, 1.0, -1.42], kind: 'item', itemId: 'bar_back_tool_c4' },
+      // Curved rear corner bar & corridor journals
+      { id: 'hs_c4_bar_tool', label: 'Leather Journal — Rear Lounge Note (+25 tool)', actionHint: 'Curved Bar Counter · Click or press [E] to Grab & Read', position: [-7.0, 1.10, -0.39], kind: 'item', itemId: 'bar_back_tool_c4' },
       { id: 'hs_c4_note_04', label: 'Leather Journal — Note 04 (+25 intel)', actionHint: 'Suitcase · Click or press [E] to Grab & Read', position: [-5.6, 0.44, 1.15], kind: 'item', itemId: 'note_04_suitcase' },
-      { id: 'hs_c4_timetable', label: 'Obscured Timetable Card ([__] – [__] – 24)', actionHint: 'Corridor Wall · Click or press [E] to Read', position: [6.2, 0.92, 1.48], kind: 'item', itemId: 'timetable_card_24' },
+      { id: 'hs_c4_timetable', label: 'Leather Journal — Timetable 24 (+15 intel)', actionHint: 'Corridor Ledge · Click or press [E] to Grab & Read', position: [6.2, 0.92, 1.56], kind: 'item', itemId: 'timetable_card_24' },
       // 4 Sliding Cabin Doors (along Z = +0.85 corridor wall)
       { id: 'hs_c4_door_1', label: 'Cabin 01 Sliding Door', actionHint: 'Double-click or [E] to Slide Door', position: [-2.35, 1.25, 0.92], kind: 'cabin_door', cabinId: 'cabin_01' },
       { id: 'hs_c4_door_2', label: 'Cabin 02 Sliding Door', actionHint: 'Double-click or [E] to Slide Door', position: [1.15, 1.25, 0.92], kind: 'cabin_door', cabinId: 'cabin_02' },
@@ -1178,8 +1233,8 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'hs_c4_pillow_3', label: 'Cabin 03 Torn Pillow Seam', actionHint: 'Inspect bedding · Double-click or [E]', position: [3.95, 1.06, -1.35], kind: 'pillow', cabinId: 'cabin_03' },
       { id: 'hs_c4_pillow_4', label: 'Cabin 04 Damp Bedding', actionHint: 'Inspect pillow · Double-click or [E]', position: [7.45, 1.06, -1.35], kind: 'pillow', cabinId: 'cabin_04' },
       // Cabin Fold-Down Desk Items
-      { id: 'hs_c4_key', label: 'Sleeper Steward Master Keyring (+30 key)', actionHint: 'Cabin 02 Desk · Double-click or [E]', position: [2.22, 0.92, -0.45], kind: 'item', itemId: 'dining_key_c4' },
-      { id: 'hs_c4_chart', label: 'Midnight Signal Timetable (+25 intel)', actionHint: 'Cabin 04 Desk · Double-click or [E]', position: [9.22, 0.92, -0.45], kind: 'item', itemId: 'route_chart_c4' },
+      { id: 'hs_c4_key', label: 'Pick up Sleeper Steward Master Key (+30 key)', actionHint: 'Cabin 02 Desk · Click or press [E]', position: [2.22, 0.94, -0.45], kind: 'item', itemId: 'dining_key_c4' },
+      { id: 'hs_c4_chart', label: 'Leather Journal — Timetable Note (+25 intel)', actionHint: 'Cabin 04 Desk · Click or press [E] to Grab & Read', position: [9.22, 0.81, -0.45], kind: 'item', itemId: 'route_chart_c4' },
       // Bulkheads
       { id: 'hs_c4_rear', label: 'Rear Bulkhead → Car 3 (Boiler)', actionHint: 'Double-click or press [E]', position: [-12.05, 1.35, 0.0], kind: 'door_rear' },
       { id: 'hs_c4_front', label: 'Front Bulkhead → Car 5 Engine Cab (Score ≥ 50)', actionHint: 'Double-click or press [E]', position: [12.05, 1.35, 0.0], kind: 'door_front' },
@@ -1204,7 +1259,7 @@ export const CAR_NODES: Record<CarNodeId, CarNodeSpec> = {
       { id: 'c5_deck', kind: 'command_deck', label: 'Dark Conductor Cab', xRange: [9.2, 12.5], zRange: [-1.85, 1.85] },
     ],
     hotspots: [
-      { id: 'hs_c5_fuse', label: 'Locomotive Aux Breaker Fuse (+25 tool)', actionHint: 'Transit Bench · Double-click or [E]', position: [-2.0, 0.72, -1.16], kind: 'item', itemId: 'cab_breaker_c5' },
+      { id: 'hs_c5_fuse', label: 'Leather Journal — Operator Cab Note (+25 tool)', actionHint: 'Transit Bench · Click or press [E] to Grab & Read', position: [-2.0, 0.48, -1.52], kind: 'item', itemId: 'cab_breaker_c5' },
       { id: 'hs_c5_note_05', label: 'Leather Journal — Note 05 (+25 intel)', actionHint: 'Near Final Door · Click or press [E] to Grab & Read', position: [8.4, 1.12, -1.35], kind: 'item', itemId: 'note_05_final' },
       { id: 'hs_c5_finale', label: 'Conductor Controls (Brake / Throttle)', actionHint: 'Double-click or press [E] to Engage Sequence', position: [11.1, 1.25, 0.0], kind: 'finale_console' },
       { id: 'hs_c5_rear', label: 'Rear Bulkhead → Car 4 (Sleeper Berths)', actionHint: 'Double-click or press [E]', position: [-12.05, 1.35, 0.0], kind: 'door_rear' },
@@ -1428,6 +1483,7 @@ export function createInitialGameState(
     flags: {
       transitionPlayed_car2_to_car3: false,
       transitionPlayed_car3_to_car4: false,
+      transitionPlayed_car4_to_car5: false,
       eventPlayed_car4_sleeper_lunge: false,
     },
     inventory: [],

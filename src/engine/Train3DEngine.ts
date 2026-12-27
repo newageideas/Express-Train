@@ -67,6 +67,7 @@ export type VestibuleCutsceneId =
   | 'car1_to_car2'
   | 'car2_to_car3'
   | 'car3_to_car4'
+  | 'car4_to_car5'
   | 'car4_sleeper_lunge';
 
 export interface EngineCallbacks {
@@ -82,6 +83,7 @@ export interface EngineCallbacks {
   onOpenNote?: (noteId: string) => void;
   onOpenTelephone?: (carId: StationCarId, ringing: boolean) => void;
   onCar4DoorOpened?: () => void;
+  onCar5DoorOpened?: () => void;
   onCar4SleeperSectionEntered?: () => void;
   onVestibuleCutsceneStart?: (cutsceneId: VestibuleCutsceneId) => void;
   onCreatureUpdate?: (creature: CreatureState) => void;
@@ -1055,6 +1057,43 @@ export class Train3DEngine {
   }
 
   /**
+   * Dedicated Car 5 door-open interaction handler invoked when the player opens or walks through
+   * Car 4's forward bulkhead into Car 5 (Subway Corridor & Conductor Cab).
+   */
+  public onCar5DoorOpened(): void {
+    if (
+      this.state.currentNodeId !== 'car_04' ||
+      this.activeVestibuleCutscene ||
+      this.transition.active
+    ) {
+      return;
+    }
+
+    const check = computeNodeUnlockScore(this.state, 'car_04');
+    if (!check.unlocked) {
+      this.dispatch({
+        type: 'SET_MESSAGE',
+        message: `Bulkhead locked — ${check.reason}.`,
+      });
+      return;
+    }
+
+    this.callbacks.onCar5DoorOpened?.();
+
+    // One-time run-scoped guard: play Car 5 entry horror video strictly on first Car 4 -> Car 5 transit
+    if (
+      !this.state.flags.transitionPlayed_car4_to_car5 &&
+      this.callbacks.onVestibuleCutsceneStart
+    ) {
+      this.beginVestibuleVideoCutscene('car4_to_car5', 'car_04', 'car_05');
+      return;
+    }
+
+    // Subsequent backtracking/re-entries skip the video and use the normal clean transition
+    this.triggerSeamlessTransition('car_04', 'car_05', false);
+  }
+
+  /**
    * Dedicated Car 4 sleeper hallway trigger-volume handler.
    * Strictly guarded by persistent run-scoped flag `eventPlayed_car4_sleeper_lunge`.
    * Locks player controls and mounts the opaque 16:9 horror video while keeping Car 4 loaded in the background.
@@ -1134,6 +1173,12 @@ export class Train3DEngine {
       this.state = gameReducer(this.state, {
         type: 'MARK_TRANSITION_PLAYED',
         flagKey: 'transitionPlayed_car3_to_car4',
+      });
+      this.callbacks.onStateChange(this.state);
+    } else if (id === 'car4_to_car5') {
+      this.state = gameReducer(this.state, {
+        type: 'MARK_TRANSITION_PLAYED',
+        flagKey: 'transitionPlayed_car4_to_car5',
       });
       this.callbacks.onStateChange(this.state);
     }
@@ -1289,6 +1334,11 @@ export class Train3DEngine {
       this.state = gameReducer(this.state, {
         type: 'MARK_TRANSITION_PLAYED',
         flagKey: 'transitionPlayed_car3_to_car4',
+      });
+    } else if (id === 'car4_to_car5') {
+      this.state = gameReducer(this.state, {
+        type: 'MARK_TRANSITION_PLAYED',
+        flagKey: 'transitionPlayed_car4_to_car5',
       });
     }
     this.unlockedCouplingsCache[`${fromCar}->${toCar}`] = true;
@@ -1589,7 +1639,14 @@ export class Train3DEngine {
     }
 
     if (def.kind === 'pillow' && def.cabinId) {
+      const hadPillowNote = this.state.inventory.includes('pillow_note_c4');
       this.dispatch({ type: 'INSPECT_PILLOW', cabinId: def.cabinId });
+      if (def.cabinId === 'cabin_01' && !hadPillowNote && NOTE_CATALOG['pillow_note_c4']) {
+        if (document.pointerLockElement === this.renderer.domElement) {
+          document.exitPointerLock?.();
+        }
+        this.callbacks.onOpenNote?.('pillow_note_c4');
+      }
       return;
     }
 
@@ -1638,6 +1695,11 @@ export class Train3DEngine {
       // Route Car 3 -> Car 4 forward door interaction strictly through onCar4DoorOpened (one-time guarded by transitionPlayed_car3_to_car4)
       if (spec.id === 'car_03' && spec.nextNodeId === 'car_04') {
         this.onCar4DoorOpened();
+        return;
+      }
+      // Route Car 4 -> Car 5 forward door interaction strictly through onCar5DoorOpened (one-time guarded by transitionPlayed_car4_to_car5)
+      if (spec.id === 'car_04' && spec.nextNodeId === 'car_05') {
+        this.onCar5DoorOpened();
         return;
       }
       this.triggerSeamlessTransition(spec.id, spec.nextNodeId, false);
@@ -2056,6 +2118,18 @@ export class Train3DEngine {
       computeNodeUnlockScore(this.state, 'car_03').unlocked
     ) {
       this.onCar4DoorOpened();
+    }
+
+    // Walking straight ahead into the forward bulkhead in Car 4 opens Car 5's door & plays the Car 5 entry horror video once
+    if (
+      this.state.currentNodeId === 'car_04' &&
+      !this.transition.active &&
+      !this.activeVestibuleCutscene &&
+      this.playerX >= chassis.halfLength - 0.52 &&
+      Math.abs(this.playerZ) <= 0.95 &&
+      computeNodeUnlockScore(this.state, 'car_04').unlocked
+    ) {
+      this.onCar5DoorOpened();
     }
 
     // Invisible trigger volume at the entry of Car 4's sleeper corridor (one-time red-balloon / entity lunge event)

@@ -3642,71 +3642,79 @@ export function buildWideBodyCar3D(
       return;
     }
 
-    // ALL USER-AUTHORED NOTES (Notes 01–05): render as visible light-brown leather-bound journals!
-    // Timetable Card ([__] – [__] – 24) remains a punched transit card.
+    // CAR 4 SLEEPER MASTER KEY PROP REPLACEMENT: Replace Cabin 02 desk orb with realistic gleaming brass Master Key
+    if (hs.kind === 'item' && hs.itemId === 'dining_key_c4') {
+      const propGroup = buildRealisticMasterKeyProp(geos, mats, texs, maxAnisotropy);
+      hsGroup.add(propGroup);
+
+      const hitGeo = new THREE.BoxGeometry(0.62, 0.56, 0.62);
+      geos.push(hitGeo);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      mats.push(hitMat);
+      const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+      hitMesh.position.y = 0.0;
+      hitMesh.userData.hotspotId = hs.id;
+      hsGroup.add(hitMesh);
+
+      const dummyGeo = new THREE.BufferGeometry();
+      geos.push(dummyGeo);
+      const dummyMesh = new THREE.Mesh(dummyGeo, hitMat);
+      dummyMesh.visible = false;
+
+      group.add(hsGroup);
+      hotspots.push({
+        def: hs,
+        group: hsGroup,
+        hitMesh,
+        coreMesh: dummyMesh,
+        ringMesh: dummyMesh,
+        baseY: 0,
+        propAnimationMode: 'floating_key',
+        propRoot: propGroup,
+      });
+      return;
+    }
+
+    // ALL TRAIN NOTES ACROSS CARS 1–5 (Notes 01–05, Manifest, Boiler, Lounge, Timetable 24, Route Log, Cab Note):
+    // Render every single note pickup as a clearly visible light-brown leather-bound journal (zero orbs!)
     if (hs.kind === 'item' && hs.itemId && NOTE_CATALOG[hs.itemId]) {
       const noteEntry = NOTE_CATALOG[hs.itemId];
-      const isTimetable = Boolean(noteEntry.isTimetableCard);
+      const journalGroup = buildLeatherBoundJournalProp(
+        geos,
+        mats,
+        texs,
+        maxAnisotropy,
+        noteEntry.code,
+      );
 
-      let propRoot: THREE.Group;
-      if (isTimetable) {
-        const paperGroup = new THREE.Group();
-        const paperMat = new THREE.MeshStandardMaterial({
-          color: 0xe7dcc2,
-          emissive: 0x3b2f1c,
-          emissiveIntensity: 0.28,
-          roughness: 0.88,
-          metalness: 0.04,
+      // For wall-side placements without furniture beneath them, mount a compact walnut/brass ledge directly underneath
+      const needsWallLedge =
+        hs.itemId === 'note_03_maintenance' ||
+        hs.itemId === 'pressure_gauge_c3' ||
+        hs.itemId === 'timetable_card_24' ||
+        hs.itemId === 'note_05_final';
+      if (needsWallLedge) {
+        const ledgeMat = new THREE.MeshStandardMaterial({
+          color: 0x3d2415,
+          roughness: 0.55,
+          metalness: 0.25,
         });
-        const inkMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
-        mats.push(paperMat, inkMat);
-
-        const sheetGeo = new THREE.BoxGeometry(0.2, 0.008, 0.13);
-        const lineGeo = new THREE.BoxGeometry(0.15, 0.002, 0.012);
-        geos.push(sheetGeo, lineGeo);
-        paperGroup.add(new THREE.Mesh(sheetGeo, paperMat));
-
-        for (let li = 0; li < 3; li++) {
-          const lMesh = new THREE.Mesh(lineGeo, inkMat);
-          lMesh.position.set(0, 0.0055, -0.04 + li * 0.036);
-          paperGroup.add(lMesh);
-        }
-        paperGroup.rotation.x = Math.PI * 0.48;
-        paperGroup.rotation.z = 0.08;
-        propRoot = paperGroup;
-      } else {
-        const journalGroup = buildLeatherBoundJournalProp(
-          geos,
-          mats,
-          texs,
-          maxAnisotropy,
-          noteEntry.code,
-        );
-        // For elevated wall-side placements (Car 3 panel, Car 5 final door), rest the journal on a compact brass/walnut ledge
-        if (hs.position[1] > 0.75) {
-          const ledgeMat = new THREE.MeshStandardMaterial({
-            color: 0x3d2415,
-            roughness: 0.55,
-            metalness: 0.25,
-          });
-          mats.push(ledgeMat);
-          const ledgeGeo = new THREE.BoxGeometry(0.38, 0.024, 0.36);
-          geos.push(ledgeGeo);
-          const ledge = new THREE.Mesh(ledgeGeo, ledgeMat);
-          ledge.position.set(0, -0.012, 0);
-          hsGroup.add(ledge);
-        }
-        propRoot = journalGroup;
+        mats.push(ledgeMat);
+        const ledgeGeo = new THREE.BoxGeometry(0.38, 0.024, 0.36);
+        geos.push(ledgeGeo);
+        const ledge = new THREE.Mesh(ledgeGeo, ledgeMat);
+        ledge.position.set(0, -0.012, 0);
+        hsGroup.add(ledge);
       }
 
-      hsGroup.add(propRoot);
+      hsGroup.add(journalGroup);
 
       const hitGeo = new THREE.BoxGeometry(0.7, 0.62, 0.7);
       geos.push(hitGeo);
       const hitMat = new THREE.MeshBasicMaterial({ visible: false });
       mats.push(hitMat);
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
-      hitMesh.position.y = isTimetable ? 0 : 0.12;
+      hitMesh.position.y = 0.12;
       hitMesh.userData.hotspotId = hs.id;
       hsGroup.add(hitMesh);
 
@@ -3724,7 +3732,7 @@ export function buildWideBodyCar3D(
         ringMesh: dummyMesh,
         baseY: 0,
         propAnimationMode: 'grounded',
-        propRoot,
+        propRoot: journalGroup,
       });
       return;
     }

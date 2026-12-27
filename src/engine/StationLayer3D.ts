@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CarHotspotDef, StationCarId, StationPhase } from './gameReducer';
+import { buildLeatherBoundJournalProp } from './Car1PropsBuilder';
 
 export interface StationHotspotVisual {
   def: CarHotspotDef;
@@ -421,10 +422,16 @@ export class StationLayer3D {
     addBox(this.platformRoot, 1.35, 0.07, 0.68, 7.2, 0.84, 8.35, woodSlatMat);
     addBox(this.platformRoot, 0.09, 0.82, 0.56, 6.62, 0.41, 8.35, ironMat);
     addBox(this.platformRoot, 0.09, 0.82, 0.56, 7.78, 0.41, 8.35, ironMat);
-    // Open leather-bound Survival Journal + brass lantern pencil
-    addBox(this.platformRoot, 0.46, 0.022, 0.32, 7.2, 0.886, 8.35, journalLeatherMat);
-    addBox(this.platformRoot, 0.2, 0.026, 0.29, 7.09, 0.896, 8.35, journalPaperMat);
-    addBox(this.platformRoot, 0.2, 0.026, 0.29, 7.31, 0.896, 8.35, journalPaperMat);
+    // Light-brown leather-bound Survival Journal resting flush on the station table (no floating orb!)
+    const stationJournal = buildLeatherBoundJournalProp(
+      this.geos,
+      this.mats,
+      this.texs,
+      4,
+      'SURVIVAL LOG',
+    );
+    stationJournal.position.set(7.2, 0.875, 8.35);
+    this.platformRoot.add(stationJournal);
     addBox(this.platformRoot, 0.18, 0.016, 0.016, 7.49, 0.888, 8.28, shoeAccentMat);
 
     // 6. Composite 8-Part Vintage Railway Payphone Booth (X = +13.6, Z = +8.15, facing -Z!)
@@ -564,6 +571,7 @@ export class StationLayer3D {
     const hsGroup = new THREE.Group();
     hsGroup.position.set(def.position[0], def.position[1], def.position[2]);
 
+    const isStationJournal = def.kind === 'station_journal';
     const coreGeo = new THREE.OctahedronGeometry(0.11, 1);
     const coreMat = new THREE.MeshStandardMaterial({
       color: colorHex,
@@ -573,6 +581,7 @@ export class StationLayer3D {
       roughness: 0.25,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    if (isStationJournal) coreMesh.visible = false;
     hsGroup.add(coreMesh);
 
     const ringGeo = new THREE.RingGeometry(0.15, 0.2, 24);
@@ -585,6 +594,7 @@ export class StationLayer3D {
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.y = -def.position[1] + 0.04;
+    if (isStationJournal) ringMesh.visible = false;
     hsGroup.add(ringMesh);
 
     const hitGeo = new THREE.BoxGeometry(1.15, 1.6, 1.15);

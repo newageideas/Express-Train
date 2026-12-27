@@ -71,6 +71,8 @@ const VESTIBULE_CUTSCENE_SRC: Record<VestibuleCutsceneId, string> = {
   car1_to_car2: '/assets/aistudio/gemini_generated_video_b2c649f5_7ab802e6.mp4',
   car2_to_car3: '/assets/aistudio/gemini_generated_video_1132d726_1f56c837.mp4',
   car3_to_car4: '/assets/aistudio/gemini_generated_video_c3d8b2cd_8783f79a.mp4',
+  car4_to_car5:
+    '/assets/aistudio/grok-video-ea570f16-ab14-43e1-8b86-63fa4bef7896_89961513.mp4',
   car4_sleeper_lunge:
     '/assets/aistudio/gemini_generated_video_cfe529e0_d49134f5.mp4',
 };
@@ -1285,11 +1287,13 @@ function Train3DConsistView({
           aria-label={
             activeVestibuleCutscene === 'car4_sleeper_lunge'
               ? 'Car 4 Sleeper Corridor Horror Event'
-              : activeVestibuleCutscene === 'car3_to_car4'
-                ? 'Car 3 to Car 4 Transition Sequence'
-                : activeVestibuleCutscene === 'car2_to_car3'
-                  ? 'Car 2 to Car 3 Transition Sequence'
-                  : 'Car 1 to Car 2 Transition Sequence'
+              : activeVestibuleCutscene === 'car4_to_car5'
+                ? 'Car 4 to Car 5 Transition Sequence'
+                : activeVestibuleCutscene === 'car3_to_car4'
+                  ? 'Car 3 to Car 4 Transition Sequence'
+                  : activeVestibuleCutscene === 'car2_to_car3'
+                    ? 'Car 2 to Car 3 Transition Sequence'
+                    : 'Car 1 to Car 2 Transition Sequence'
           }
         >
           <video
