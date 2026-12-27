@@ -1188,3 +1188,108 @@ export function buildCrystalDecanterProp(
   return root;
 }
 
+export interface HandheldFlashlightRig {
+  group: THREE.Group;
+  lensMat: THREE.MeshBasicMaterial;
+  beamConeMat: THREE.MeshBasicMaterial;
+  dispose: () => void;
+}
+
+/**
+ * First-person handheld metallic flashlight viewmodel + soft volumetric dust shaft cone.
+ * Positioned in camera-local lower-right grip space with subtle organic sway in Train3DEngine.
+ */
+export function buildHandheldFlashlightViewmodel(): HandheldFlashlightRig {
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  const root = new THREE.Group();
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x20242c,
+    roughness: 0.36,
+    metalness: 0.86,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x14171c,
+    roughness: 0.72,
+    metalness: 0.55,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xc9a157,
+    roughness: 0.28,
+    metalness: 0.9,
+  });
+  const lensMat = new THREE.MeshBasicMaterial({
+    color: 0xfff4d8,
+  });
+  const beamConeMat = new THREE.MeshBasicMaterial({
+    color: 0xfff0cc,
+    transparent: true,
+    opacity: 0.045,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  mats.push(bodyMat, gripMat, brassMat, lensMat, beamConeMat);
+
+  // Flashlight barrel oriented along -Z (pointing straight ahead in camera space)
+  const barrelGeo = new THREE.CylinderGeometry(0.017, 0.016, 0.165, 16);
+  barrelGeo.rotateX(Math.PI / 2);
+  const gripGeo = new THREE.CylinderGeometry(0.0182, 0.0182, 0.075, 16);
+  gripGeo.rotateX(Math.PI / 2);
+  const headGeo = new THREE.CylinderGeometry(0.028, 0.018, 0.042, 18);
+  headGeo.rotateX(Math.PI / 2);
+  const bezelGeo = new THREE.TorusGeometry(0.0275, 0.0032, 8, 20);
+  const lensGeo = new THREE.CircleGeometry(0.0245, 18);
+  const switchGeo = new THREE.BoxGeometry(0.008, 0.006, 0.018);
+
+  // Soft volumetric dust cone projecting along -Z from lens
+  const coneLen = 3.2;
+  const coneGeo = new THREE.ConeGeometry(0.72, coneLen, 20, 1, true);
+  coneGeo.rotateX(Math.PI / 2);
+  coneGeo.translate(0, 0, -coneLen / 2 - 0.105);
+
+  geos.push(barrelGeo, gripGeo, headGeo, bezelGeo, lensGeo, switchGeo, coneGeo);
+
+  const barrel = new THREE.Mesh(barrelGeo, bodyMat);
+  barrel.position.set(0, 0, 0);
+  root.add(barrel);
+
+  const grip = new THREE.Mesh(gripGeo, gripMat);
+  grip.position.set(0, 0, 0.015);
+  root.add(grip);
+
+  const head = new THREE.Mesh(headGeo, bodyMat);
+  head.position.set(0, 0, -0.095);
+  root.add(head);
+
+  const bezel = new THREE.Mesh(bezelGeo, brassMat);
+  bezel.position.set(0, 0, -0.116);
+  root.add(bezel);
+
+  const lens = new THREE.Mesh(lensGeo, lensMat);
+  lens.position.set(0, 0, -0.115);
+  lens.rotation.y = Math.PI;
+  root.add(lens);
+
+  const switchMesh = new THREE.Mesh(switchGeo, brassMat);
+  switchMesh.position.set(0, 0.0185, -0.045);
+  root.add(switchMesh);
+
+  const beamCone = new THREE.Mesh(coneGeo, beamConeMat);
+  beamCone.renderOrder = 4;
+  root.add(beamCone);
+
+  root.visible = false;
+
+  return {
+    group: root,
+    lensMat,
+    beamConeMat,
+    dispose: () => {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}

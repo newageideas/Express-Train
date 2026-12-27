@@ -315,7 +315,8 @@ export type GameAction =
         | 'transitionPlayed_car2_to_car3'
         | 'transitionPlayed_car3_to_car4'
         | 'transitionPlayed_car4_to_car5'
-        | 'eventPlayed_car4_sleeper_lunge';
+        | 'eventPlayed_car4_sleeper_lunge'
+        | 'eventPlayed_second_station_exit';
     }
   | { type: 'SET_MESSAGE'; message: string };
 
@@ -1485,6 +1486,7 @@ export function createInitialGameState(
       transitionPlayed_car3_to_car4: false,
       transitionPlayed_car4_to_car5: false,
       eventPlayed_car4_sleeper_lunge: false,
+      eventPlayed_second_station_exit: false,
     },
     inventory: [],
     affinity: {
@@ -1605,6 +1607,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...base,
         ...action.state,
+        flags: {
+          ...base.flags,
+          ...action.state.flags,
+        },
         visitCounts: action.state.visitCounts ?? base.visitCounts,
         stationExitCount: action.state.stationExitCount ?? 0,
         car3BreakerRestored: Boolean(action.state.car3BreakerRestored),
@@ -2255,9 +2261,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
             tag: 'system_log',
             discoveredTick: state.tick,
             worldFact:
-              'You stepped onto the outside platform a second time. Platform lighting dipped in three rapid pulses while the station telephone rang on its own.',
+              'You tried to step off the train onto the platform a second time. Crawling pale figures rushed the doorway as the sliding doors slammed shut in your face, sealing you back inside the carriage.',
             perceivedLayer:
-              '"Don\'t Exit the Second time?" — the note inside the Car 4 suitcase suddenly makes cold sense.',
+              '"Don\'t Exit the Second time?" — the warning was literal. The only way forward is through the train.',
           })
         : state.journal;
       return {
@@ -2271,7 +2277,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         ),
         journal: nextJournal,
         lastEventMessage: isSecond
-          ? "You exited onto the platform a second time… the telephone rings sharply in the fog."
+          ? 'The side doors slammed shut — keep moving forward inside the train.'
           : state.lastEventMessage,
       };
     }

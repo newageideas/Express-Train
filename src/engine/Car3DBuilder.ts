@@ -3781,6 +3781,8 @@ export function buildWideBodyCar3D(
     const coreBg = new THREE.Mesh(bgGeo, coreMat);
     const coreLod = createThreeTierLOD(coreHero, coreMid, coreBg);
     if (hs.kind === 'valve') coreLod.position.y = 0.38;
+    // Keep pitch-black horror darkness clean — hide glowing neon wireframe orbs & floor rings on doors/valves/pillows
+    coreLod.visible = false;
     lodNodes.push(coreLod);
     hsGroup.add(coreLod);
 
@@ -3789,13 +3791,14 @@ export function buildWideBodyCar3D(
     const ringMat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: hs.kind === 'cabin_door' ? 0.22 : 0.38,
+      opacity: 0.0,
       side: THREE.DoubleSide,
     });
     mats.push(ringMat);
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.y = -hs.position[1] + 0.03;
+    ringMesh.visible = false;
     hsGroup.add(ringMesh);
 
     const hitSize = hs.kind === 'finale_console' ? 1.5 : hs.kind === 'cabin_door' ? 0.85 : 0.95;
@@ -3815,7 +3818,7 @@ export function buildWideBodyCar3D(
       coreMesh: coreHero,
       ringMesh,
       baseY: hs.kind === 'valve' ? 0.38 : 0,
-      propAnimationMode: 'orb',
+      propAnimationMode: 'grounded',
     });
   });
 

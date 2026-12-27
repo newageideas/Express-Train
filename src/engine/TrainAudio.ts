@@ -27,6 +27,7 @@ export class TrainAudioEngine {
   private inMuffledSpace = false;
   private inStationMode = false;
   private trainHalted = false;
+  private blackoutActive = false;
   private stepCount = 0;
 
   // Car 2 Interactive Gramophone (Mozart-Style D-Minor Classical Horror Instrumental — no lyrics)
@@ -180,43 +181,49 @@ export class TrainAudioEngine {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
 
-    // Deliberate Sensory Strip, Station Dock, or Creature Close Silence: drop carriage rumble to eerie stillness
-    const deadSilent = this.entityProximity >= 0.72 && !this.trainHalted;
+    // Deliberate Sensory Strip, Station Dock, or Blackout Power Loss: drop carriage rumble to eerie stillness
+    const deadSilent = (this.entityProximity >= 0.72 || this.blackoutActive) && !this.trainHalted;
     if (this.rumbleGain) {
       const targetRumble =
-        this.trainHalted || this.inStationMode || deadSilent
+        this.trainHalted || this.inStationMode
           ? 0.002
-          : Math.max(0.015, 0.36 * (1 - this.sensoryStrip * 0.92));
-      this.rumbleGain.gain.setTargetAtTime(targetRumble, now, deadSilent ? 0.18 : 0.32);
+          : this.blackoutActive
+            ? 0.016 // super quiet hushed low rumble during blackout so every step in the dark cuts through!
+            : deadSilent
+              ? 0.002
+              : Math.max(0.015, 0.36 * (1 - this.sensoryStrip * 0.92));
+      this.rumbleGain.gain.setTargetAtTime(targetRumble, now, this.blackoutActive ? 0.16 : deadSilent ? 0.18 : 0.32);
     }
 
     if (this.stationBuzzGain) {
       this.stationBuzzGain.gain.setTargetAtTime(
-        this.inStationMode ? 0.055 : 0.0001,
+        this.inStationMode && !this.blackoutActive ? 0.055 : 0.0001,
         now,
-        0.35,
+        0.25,
       );
     }
 
-    // Tighten spatial frequency response when muffled OR during physiological sensory strip
+    // Tighten spatial frequency response when muffled, during physiological sensory strip, or in blackout stillness
     if (this.acousticsFilter) {
       let cutoff = 14000;
       if (this.inMuffledSpace) cutoff = Math.min(cutoff, 600);
+      if (this.blackoutActive) cutoff = Math.min(cutoff, 480);
       if (this.sensoryStrip > 0.05) {
         const stripCutoff = 14000 * Math.pow(1 - this.sensoryStrip * 0.86, 2.2) + 460;
         cutoff = Math.min(cutoff, stripCutoff);
       }
-      this.acousticsFilter.frequency.setTargetAtTime(cutoff, now, 0.22);
+      this.acousticsFilter.frequency.setTargetAtTime(cutoff, now, 0.2);
     }
 
-    // Sub-harmonic presence drone rises cleanly with entityProximity & sensoryStrip
+    // Sub-harmonic presence drone rises cleanly during blackout or elevated proximity
     if (this.entityDroneGain && this.entityOscB) {
+      const blackoutBoost = this.blackoutActive ? 0.075 : 0;
       const droneVol =
-        (Math.pow(this.entityProximity, 1.45) * 0.14 + this.sensoryStrip * 0.11) *
+        (Math.pow(this.entityProximity, 1.45) * 0.09 + this.sensoryStrip * 0.08 + blackoutBoost) *
         (this.trainHalted ? 0.35 : 1.0);
-      this.entityDroneGain.gain.setTargetAtTime(Math.max(0.0001, droneVol), now, 0.4);
+      this.entityDroneGain.gain.setTargetAtTime(Math.max(0.0001, droneVol), now, 0.35);
       this.entityOscB.frequency.setTargetAtTime(
-        62.8 + this.entityProximity * 2.8 + this.sensoryStrip * 1.9,
+        62.8 + this.entityProximity * 2.4 + (this.blackoutActive ? 1.6 : 0),
         now,
         0.4,
       );
@@ -230,8 +237,8 @@ export class TrainAudioEngine {
         this.clackTimer = window.setTimeout(runCycle, 400);
         return;
       }
-      // Drop rail clatter completely when creature is very close (>= 0.72), on station platform, or halted
-      const deadSilent = this.entityProximity >= 0.72;
+      // Drop rail clatter into eerie stillness during blackouts, station stops, or halt
+      const deadSilent = this.entityProximity >= 0.72 || this.blackoutActive;
       const railGainScale =
         this.trainHalted || this.inStationMode || deadSilent
           ? 0
@@ -1430,6 +1437,276 @@ export class TrainAudioEngine {
       this.gramophoneCrackleSrc = null;
       this.gramophoneFilter = null;
       this.gramophoneGain = null;
+    }
+  }
+
+  public setBlackoutMode(active: boolean): void {
+    if (this.blackoutActive === active) return;
+    this.blackoutActive = active;
+    this.applyAcousticEnvelope();
+  }
+
+  /** Heavy train power-down rumble + electrical generator spool-down & relay clunk */
+  public playPowerLossRumble(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Heavy electrical breaker trip thump
+    const breakerOsc = this.ctx.createOscillator();
+    breakerOsc.type = 'triangle';
+    breakerOsc.frequency.setValueAtTime(145, now);
+    breakerOsc.frequency.exponentialRampToValueAtTime(32, now + 0.22);
+    const breakerGain = this.ctx.createGain();
+    breakerGain.gain.setValueAtTime(0.0001, now);
+    breakerGain.gain.linearRampToValueAtTime(0.42, now + 0.012);
+    breakerGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    breakerOsc.connect(breakerGain);
+    breakerGain.connect(this.masterGain);
+    breakerOsc.start(now);
+    breakerOsc.stop(now + 0.28);
+
+    // 2. Spooling-down carriage transformer/dynamo groan (112Hz -> 28Hz over 1.75s)
+    const spoolOsc = this.ctx.createOscillator();
+    spoolOsc.type = 'sawtooth';
+    spoolOsc.frequency.setValueAtTime(112, now);
+    spoolOsc.frequency.exponentialRampToValueAtTime(28, now + 1.75);
+    const spoolLP = this.ctx.createBiquadFilter();
+    spoolLP.type = 'lowpass';
+    spoolLP.frequency.setValueAtTime(260, now);
+    spoolLP.frequency.exponentialRampToValueAtTime(68, now + 1.75);
+    const spoolGain = this.ctx.createGain();
+    spoolGain.gain.setValueAtTime(0.0001, now);
+    spoolGain.gain.linearRampToValueAtTime(0.24, now + 0.06);
+    spoolGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.85);
+    spoolOsc.connect(spoolLP);
+    spoolLP.connect(spoolGain);
+    spoolGain.connect(this.masterGain);
+    spoolOsc.start(now);
+    spoolOsc.stop(now + 1.9);
+
+    // 3. Low structural bogie shudder rumble
+    const rumbleSrc = this.ctx.createBufferSource();
+    rumbleSrc.buffer = this.noiseBuffer;
+    const rumbleLP = this.ctx.createBiquadFilter();
+    rumbleLP.type = 'lowpass';
+    rumbleLP.frequency.setValueAtTime(125, now);
+    rumbleLP.frequency.exponentialRampToValueAtTime(48, now + 1.8);
+    const rumbleG = this.ctx.createGain();
+    rumbleG.gain.setValueAtTime(0.0001, now);
+    rumbleG.gain.linearRampToValueAtTime(0.36, now + 0.14);
+    rumbleG.gain.exponentialRampToValueAtTime(0.0001, now + 1.9);
+    rumbleSrc.connect(rumbleLP);
+    rumbleLP.connect(rumbleG);
+    rumbleG.connect(this.masterGain);
+    rumbleSrc.start(now, 0, 1.95);
+  }
+
+  /** Heavy relay slam + rising transformer hum as train lights surge back online */
+  public playPowerRestoreSurge(): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Heavy metallic circuit breaker engagement CLUNK
+    const clunkOsc = this.ctx.createOscillator();
+    clunkOsc.type = 'sawtooth';
+    clunkOsc.frequency.setValueAtTime(165, now);
+    clunkOsc.frequency.exponentialRampToValueAtTime(58, now + 0.14);
+    const clunkLP = this.ctx.createBiquadFilter();
+    clunkLP.type = 'lowpass';
+    clunkLP.frequency.setValueAtTime(420, now);
+    const clunkG = this.ctx.createGain();
+    clunkG.gain.setValueAtTime(0.0001, now);
+    clunkG.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    clunkG.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    clunkOsc.connect(clunkLP);
+    clunkLP.connect(clunkG);
+    clunkG.connect(this.masterGain);
+    clunkOsc.start(now);
+    clunkOsc.stop(now + 0.2);
+
+    // 2. Rising electrical ballast hum (46Hz -> 120Hz)
+    const humOsc = this.ctx.createOscillator();
+    humOsc.type = 'sawtooth';
+    humOsc.frequency.setValueAtTime(46, now + 0.04);
+    humOsc.frequency.exponentialRampToValueAtTime(120, now + 1.15);
+    const humBP = this.ctx.createBiquadFilter();
+    humBP.type = 'bandpass';
+    humBP.frequency.setValueAtTime(220, now + 0.04);
+    humBP.Q.setValueAtTime(2.6, now + 0.04);
+    const humG = this.ctx.createGain();
+    humG.gain.setValueAtTime(0.0001, now + 0.04);
+    humG.gain.linearRampToValueAtTime(0.14, now + 0.35);
+    humG.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+    humOsc.connect(humBP);
+    humBP.connect(humG);
+    humG.connect(this.masterGain);
+    humOsc.start(now + 0.04);
+    humOsc.stop(now + 1.4);
+
+    // 3. Crisp overhead lamp ignition snap
+    const snapSrc = this.ctx.createBufferSource();
+    snapSrc.buffer = this.noiseBuffer;
+    const snapBP = this.ctx.createBiquadFilter();
+    snapBP.type = 'bandpass';
+    snapBP.frequency.setValueAtTime(2600, now + 0.08);
+    snapBP.Q.setValueAtTime(2.2, now + 0.08);
+    const snapG = this.ctx.createGain();
+    snapG.gain.setValueAtTime(0.0001, now + 0.08);
+    snapG.gain.linearRampToValueAtTime(0.18, now + 0.09);
+    snapG.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    snapSrc.connect(snapBP);
+    snapBP.connect(snapG);
+    snapG.connect(this.masterGain);
+    snapSrc.start(now + 0.08, 0.2, 0.16);
+  }
+
+  /** Crisp tactile metallic aluminum click when toggling handheld flashlight [F] */
+  public playFlashlightClick(turningOn: boolean): void {
+    this.start();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(turningOn ? 3400 : 2500, now);
+    bp.Q.setValueAtTime(3.2, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, 0.08, 0.045);
+  }
+
+  /**
+   * Stereo-panned unseen footsteps walking right past the player in pitch-black darkness.
+   * pan: -1 (far left ear) .. 0 (right beside you) .. +1 (far right ear)
+   */
+  public playBlackoutPassingStep(pan: number, closeness: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+    const amp = 0.14 + Math.max(0, Math.min(1, closeness)) * 0.26;
+
+    const outNode: AudioNode =
+      typeof this.ctx.createStereoPanner === 'function'
+        ? (() => {
+            const p = this.ctx!.createStereoPanner();
+            p.pan.setValueAtTime(Math.max(-0.95, Math.min(0.95, pan)), now);
+            p.connect(this.masterGain!);
+            return p;
+          })()
+        : this.masterGain;
+
+    // 1. Soft weighty heel thump on carriage wood/carpet
+    const thump = this.ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(86 + closeness * 18, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.11);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.0001, now);
+    tg.gain.linearRampToValueAtTime(amp * 0.85, now + 0.01);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    thump.connect(tg);
+    tg.connect(outNode);
+    thump.start(now);
+    thump.stop(now + 0.16);
+
+    // 2. Crisp shoe-sole scuff / floorboard creak texture
+    const scuff = this.ctx.createBufferSource();
+    scuff.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(680 + closeness * 520, now);
+    bp.Q.setValueAtTime(2.4, now);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(amp * 0.42, now + 0.018);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+    scuff.connect(bp);
+    bp.connect(sg);
+    sg.connect(outNode);
+    scuff.start(now, (Math.abs(pan) * 1.1) % 1.4, 0.15);
+  }
+
+  /**
+   * Subtle spatial psychological sound in the dark: floorboard creak, close-ear cold breath/cloth brush, or soft knock
+   */
+  public playDarkCreakOrBrush(
+    pan: number,
+    kind: 'creak' | 'breath' | 'knock',
+  ): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.isMuted) return;
+    const now = this.ctx.currentTime;
+
+    const outNode: AudioNode =
+      typeof this.ctx.createStereoPanner === 'function'
+        ? (() => {
+            const p = this.ctx!.createStereoPanner();
+            p.pan.setValueAtTime(Math.max(-0.95, Math.min(0.95, pan)), now);
+            p.connect(this.masterGain!);
+            return p;
+          })()
+        : this.masterGain;
+
+    if (kind === 'creak') {
+      // Groaning carriage timber stress creak
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(178, now);
+      osc.frequency.linearRampToValueAtTime(142, now + 0.24);
+      osc.frequency.linearRampToValueAtTime(196, now + 0.48);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420, now);
+      bp.Q.setValueAtTime(5.2, now);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.11, now + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.56);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(outNode);
+      osc.start(now);
+      osc.stop(now + 0.58);
+    } else if (kind === 'breath') {
+      // Intimate whisper-quiet cold exhale / coat brush right beside one ear
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1350, now);
+      bp.frequency.exponentialRampToValueAtTime(740, now + 0.65);
+      bp.Q.setValueAtTime(3.6, now);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.13, now + 0.16);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(outNode);
+      src.start(now, 0.4, 0.78);
+    } else {
+      // Double hollow wood/metal knock out in the dark
+      [0, 0.24].forEach((offset) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(155, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(62, now + offset + 0.08);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.linearRampToValueAtTime(0.22, now + offset + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.11);
+        osc.connect(g);
+        g.connect(outNode);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.12);
+      });
     }
   }
 

@@ -75,6 +75,8 @@ const VESTIBULE_CUTSCENE_SRC: Record<VestibuleCutsceneId, string> = {
     '/assets/aistudio/grok-video-ea570f16-ab14-43e1-8b86-63fa4bef7896_89961513.mp4',
   car4_sleeper_lunge:
     '/assets/aistudio/gemini_generated_video_cfe529e0_d49134f5.mp4',
+  second_station_exit:
+    '/assets/aistudio/gemini_generated_video_ca93f15c_3bf32c22.mp4',
 };
 
 /** Immediately flushes the HTML5 media decoder & VRAM buffer so finished videos never slow down Three.js gameplay. */
@@ -116,6 +118,7 @@ const INITIAL_PLAYER_STATUS: PlayerSurvivalStatus = {
   hasFlashlight: false,
   decoysRemaining: 3,
   isDowned: false,
+  isBlackout: false,
 };
 
 export function App() {
@@ -884,10 +887,6 @@ function Train3DConsistView({
   const inCar5 = gameState.currentNodeId === 'car_05';
   const stage = cabSnapshot.transitionVisualStage;
   const activeCarSpec = CAR_NODES[gameState.currentNodeId];
-  const hurtVignetteOpacity =
-    playerStatus.composure < 85
-      ? Math.min(0.65, ((85 - playerStatus.composure) / 85) * 0.65)
-      : 0;
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#0a0d12] select-none">
@@ -897,18 +896,20 @@ function Train3DConsistView({
         className="h-full w-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* Low-Composure Edge Vignette (pure CSS gradient, no blur/backdrop-filter) */}
-      {hurtVignetteOpacity > 0.02 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300"
-          style={{
-            opacity: hurtVignetteOpacity,
-            background:
-              'radial-gradient(circle at center, transparent 48%, rgba(127, 29, 29, 0.72) 100%)',
-          }}
-        />
-      )}
+      {/* Atmospheric Power-Loss Edge Vignette during the 10-second pitch-black blackout */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-500"
+        style={{
+          opacity: playerStatus.isBlackout
+            ? playerStatus.flashlightOn
+              ? 0.58
+              : 0.88
+            : 0,
+          background:
+            'radial-gradient(circle at center, transparent 22%, rgba(2, 3, 6, 0.94) 100%)',
+        }}
+      />
 
       {/* One-Shot Car 3 Transition Visual Cue */}
       {stage !== 'NONE' && (
@@ -956,21 +957,13 @@ function Train3DConsistView({
               className={`flex items-center gap-1 border px-2 py-0.5 ${
                 playerStatus.flashlightOn
                   ? 'border-amber-300/60 bg-[#1a150a]/92 text-amber-200'
-                  : 'border-zinc-800 bg-[#0b0e14]/88 text-zinc-400'
+                  : playerStatus.isBlackout
+                    ? 'border-amber-300/75 bg-[#1b1408]/95 text-amber-100'
+                    : 'border-zinc-800 bg-[#0b0e14]/88 text-zinc-400'
               }`}
             >
               <Flashlight className="h-3 w-3" />
               <span>{playerStatus.flashlightOn ? 'ON [F]' : 'OFF [F]'}</span>
-            </div>
-          )}
-          {playerStatus.decoysRemaining > 0 && (
-            <div className="border border-zinc-800 bg-[#0b0e14]/88 px-2 py-0.5 text-zinc-300">
-              DECOY ×{playerStatus.decoysRemaining} [G]
-            </div>
-          )}
-          {playerStatus.composure < 95 && (
-            <div className="border border-rose-500/50 bg-[#180c0e]/92 px-2 py-0.5 text-rose-200">
-              COMPOSURE {playerStatus.composure}%
             </div>
           )}
         </div>
@@ -1112,46 +1105,17 @@ function Train3DConsistView({
           </div>
         )}
 
-      {/* Overwhelmed / Fair Recovery Overlay (when composure hits 0 from creature strikes) */}
-      {playerStatus.isDowned && !finaleVisible && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#090507]/85">
-          <div className="flex max-w-md flex-col items-center gap-3 border border-rose-500/50 bg-[#120b0e] px-8 py-7 text-center shadow-2xl">
-            <div className="font-mono text-xs uppercase tracking-widest text-rose-300">
-              Composure Broken
-            </div>
-            <p className="text-xs leading-relaxed text-zinc-300">
-              The Conductor&apos;s shadow forced you back into the dark. Use crouch
-              cover [C], closed sleeper cabins, vented steam, or brass decoy tokens
-              [G] to break pursuit.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => engineRef.current?.recoverFromDowned()}
-                className="border border-amber-300/80 bg-amber-500/15 px-4 py-1.5 font-mono text-xs text-amber-100 hover:bg-amber-500/25 cursor-pointer"
-              >
-                Recover & Continue
-              </button>
-              {savedPayload && (
-                <button
-                  type="button"
-                  onClick={handleRestoreProgress}
-                  className="border border-sky-400/60 bg-sky-500/12 px-4 py-1.5 font-mono text-xs text-sky-200 hover:bg-sky-500/20 cursor-pointer"
-                >
-                  Restore Save
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleRestartJourney}
-                className="border border-zinc-700 bg-zinc-900 px-4 py-1.5 font-mono text-xs text-zinc-200 hover:border-zinc-500 cursor-pointer"
-              >
-                Restart Car 01
-              </button>
-            </div>
+      {/* Subtle Flashlight Prompt in Pitch Blackout if player owns flashlight but has it OFF */}
+      {playerStatus.isBlackout &&
+        playerStatus.hasFlashlight &&
+        !playerStatus.flashlightOn &&
+        !gameState.paused &&
+        !journalOpen &&
+        !activeVestibuleCutscene && (
+          <div className="pointer-events-none fixed bottom-16 left-1/2 z-20 -translate-x-1/2 border border-amber-300/45 bg-[#0a0c10]/90 px-3.5 py-1.5 font-mono text-[11px] tracking-wider text-amber-200/90">
+            Press [F] for Flashlight
           </div>
-        </div>
-      )}
+        )}
 
       {/* Live Interactive 5-Car Horror Pause Screen */}
       {gameState.paused &&
@@ -1285,15 +1249,17 @@ function Train3DConsistView({
         <div
           className="fixed inset-0 z-[100] flex h-screen w-screen items-center justify-center overflow-hidden bg-black"
           aria-label={
-            activeVestibuleCutscene === 'car4_sleeper_lunge'
-              ? 'Car 4 Sleeper Corridor Horror Event'
-              : activeVestibuleCutscene === 'car4_to_car5'
-                ? 'Car 4 to Car 5 Transition Sequence'
-                : activeVestibuleCutscene === 'car3_to_car4'
-                  ? 'Car 3 to Car 4 Transition Sequence'
-                  : activeVestibuleCutscene === 'car2_to_car3'
-                    ? 'Car 2 to Car 3 Transition Sequence'
-                    : 'Car 1 to Car 2 Transition Sequence'
+            activeVestibuleCutscene === 'second_station_exit'
+              ? 'Second Train Exit Horror Event'
+              : activeVestibuleCutscene === 'car4_sleeper_lunge'
+                ? 'Car 4 Sleeper Corridor Horror Event'
+                : activeVestibuleCutscene === 'car4_to_car5'
+                  ? 'Car 4 to Car 5 Transition Sequence'
+                  : activeVestibuleCutscene === 'car3_to_car4'
+                    ? 'Car 3 to Car 4 Transition Sequence'
+                    : activeVestibuleCutscene === 'car2_to_car3'
+                      ? 'Car 2 to Car 3 Transition Sequence'
+                      : 'Car 1 to Car 2 Transition Sequence'
           }
         >
           <video

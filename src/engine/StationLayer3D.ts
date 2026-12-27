@@ -571,7 +571,6 @@ export class StationLayer3D {
     const hsGroup = new THREE.Group();
     hsGroup.position.set(def.position[0], def.position[1], def.position[2]);
 
-    const isStationJournal = def.kind === 'station_journal';
     const coreGeo = new THREE.OctahedronGeometry(0.11, 1);
     const coreMat = new THREE.MeshStandardMaterial({
       color: colorHex,
@@ -581,20 +580,20 @@ export class StationLayer3D {
       roughness: 0.25,
     });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-    if (isStationJournal) coreMesh.visible = false;
+    coreMesh.visible = false;
     hsGroup.add(coreMesh);
 
     const ringGeo = new THREE.RingGeometry(0.15, 0.2, 24);
     const ringMat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0,
       side: THREE.DoubleSide,
     });
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.rotation.x = -Math.PI / 2;
     ringMesh.position.y = -def.position[1] + 0.04;
-    if (isStationJournal) ringMesh.visible = false;
+    ringMesh.visible = false;
     hsGroup.add(ringMesh);
 
     const hitGeo = new THREE.BoxGeometry(1.15, 1.6, 1.15);

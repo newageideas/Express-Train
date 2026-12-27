@@ -30,13 +30,15 @@ import {
   type SteamPuff,
 } from './Car3DBuilder';
 import {
+  buildHandheldFlashlightViewmodel,
+  type HandheldFlashlightRig,
+} from './Car1PropsBuilder';
+import {
   createInitialCreatureState,
-  stepCreatureAI,
   type CreatureAIStateId,
   type CreatureState,
   type SoundEvent,
 } from './CreatureAI';
-import { CreatureVisual3D } from './CreatureVisual3D';
 import { ExteriorParallax3D } from './ExteriorParallax3D';
 import { createLODBudget, type LODBudgetConfig } from './LODSystem';
 import {
@@ -61,6 +63,7 @@ export interface PlayerSurvivalStatus {
   hasFlashlight: boolean;
   decoysRemaining: number;
   isDowned: boolean;
+  isBlackout: boolean;
 }
 
 export type VestibuleCutsceneId =
@@ -68,7 +71,8 @@ export type VestibuleCutsceneId =
   | 'car2_to_car3'
   | 'car3_to_car4'
   | 'car4_to_car5'
-  | 'car4_sleeper_lunge';
+  | 'car4_sleeper_lunge'
+  | 'second_station_exit';
 
 export interface EngineCallbacks {
   onStateChange: (state: GameState) => void;
@@ -77,6 +81,7 @@ export interface EngineCallbacks {
   onPointerLockChange: (locked: boolean) => void;
   onAudioChange: (muted: boolean) => void;
   onStationDoorOpen?: (event: StationDoorEvent) => void;
+  onSecondStationExit?: () => void;
   onCabUpdate?: (snapshot: CabSimulationSnapshot) => void;
   onOpenSurvivalJournal?: () => void;
   onOpenCabConsole?: () => void;
@@ -224,9 +229,8 @@ export class Train3DEngine {
   private cabController: TransitionController = getLayer5TransitionController();
   private cabSnapshot: CabSimulationSnapshot = this.cabController.getSnapshot();
 
-  // Persistent Cross-Car Creature AI, 3D Rig & Survival-Horror Gameplay Systems
+  // Psychological Darkness, 60-Second 3-Flicker Blackout Cycle & Handheld Flashlight Systems (3D entity erased)
   private creature: CreatureState;
-  private creatureVisual: CreatureVisual3D;
   private pendingSounds: SoundEvent[] = [];
   private unlockedCouplingsCache: Record<string, boolean> = {};
   private manualProximityOverride: number | null = null;
@@ -246,6 +250,21 @@ export class Train3DEngine {
   private captionCooldown = 0;
   private flashlight: THREE.SpotLight;
   private flashlightTarget: THREE.Object3D;
+  private handFlashlight: HandheldFlashlightRig;
+  private windowMoonLeft: THREE.PointLight;
+  private windowMoonRight: THREE.PointLight;
+
+  // Hybrid 60s -> 3-Flicker -> 10s Pitch-Black Blackout State Machine
+  private blackoutPhase: 'lit' | 'flicker_warning' | 'blackout' | 'recovering' = 'lit';
+  private blackoutTimer = 0;
+  private blackoutLightScale = 1.0;
+  private blackoutRumbleTimer = 0;
+  private blackoutFlickerStage = 0;
+  private blackoutPassDir: 1 | -1 = 1;
+  private blackoutStepCursor = 0;
+  private blackoutBreathPlayed = false;
+  private blackoutReactiveCooldown = 0;
+  private flashlightMicroFlicker = 0;
 
   private readonly _projVec = new THREE.Vector3();
   private readonly _camFwd = new THREE.Vector3();
@@ -353,14 +372,24 @@ export class Train3DEngine {
     this.stationLayer = new StationLayer3D(this.isSoftwareGl);
     this.scene.add(this.stationLayer.group);
 
-    this.creatureVisual = new CreatureVisual3D();
-    this.scene.add(this.creatureVisual.group);
+    // Subtle natural moonlight/snowlight exterior window spill lights (active during pitch-black power outages)
+    this.windowMoonLeft = new THREE.PointLight(0x7ca2cc, 0, 2.85, 1.9);
+    this.windowMoonLeft.position.set(0, 1.48, -2.02);
+    this.scene.add(this.windowMoonLeft);
 
-    this.flashlight = new THREE.SpotLight(0xfff1d6, 0, 18, Math.PI / 5.2, 0.45, 1.45);
+    this.windowMoonRight = new THREE.PointLight(0x7ca2cc, 0, 2.85, 1.9);
+    this.windowMoonRight.position.set(0, 1.48, 2.02);
+    this.scene.add(this.windowMoonRight);
+
+    this.flashlight = new THREE.SpotLight(0xfff1d6, 0, 22, Math.PI / 4.8, 0.52, 1.35);
     this.flashlightTarget = new THREE.Object3D();
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
+
+    // Real 3D first-person handheld metallic flashlight viewmodel + soft volumetric dust shaft cone
+    this.handFlashlight = buildHandheldFlashlightViewmodel();
+    this.scene.add(this.handFlashlight.group);
 
     const startX = initialCarId === 'car_05' ? -3.8 : -11.0;
     this.builtCar = this.loadCarGeometry(initialCarId, startX, 0.0, -Math.PI / 2);
@@ -411,13 +440,39 @@ export class Train3DEngine {
 
   public getPlayerSurvivalStatus(): PlayerSurvivalStatus {
     return {
-      composure: Math.round(this.composure),
+      composure: 100,
       isHidden: this.isHidden,
       flashlightOn: this.flashlightOn && this.state.inventory.includes('flashlight'),
       hasFlashlight: this.state.inventory.includes('flashlight'),
       decoysRemaining: this.decoysRemaining,
-      isDowned: this.isDowned,
+      isDowned: false,
+      isBlackout: this.blackoutPhase === 'blackout',
     };
+  }
+
+  /** Immediately triggers the 3-flicker warning -> 10-second pitch-black power outage sequence */
+  public triggerBlackoutCycle(): void {
+    if (this.blackoutPhase === 'flicker_warning' || this.blackoutPhase === 'blackout') return;
+    this.blackoutPhase = 'flicker_warning';
+    this.blackoutTimer = 0;
+    this.blackoutFlickerStage = 0;
+    this.blackoutStepCursor = 0;
+    this.blackoutBreathPlayed = false;
+    this.blackoutPassDir = this.blackoutPassDir === 1 ? -1 : 1;
+  }
+
+  private resetBlackoutState(): void {
+    this.blackoutPhase = 'lit';
+    this.blackoutTimer = 0;
+    this.blackoutLightScale = 1.0;
+    this.blackoutRumbleTimer = 0;
+    this.blackoutFlickerStage = 0;
+    this.blackoutStepCursor = 0;
+    this.blackoutBreathPlayed = false;
+    this.blackoutReactiveCooldown = 0;
+    this.flashlightMicroFlicker = 0;
+    this.audio.setBlackoutMode(false);
+    this.emitPlayerStatus();
   }
 
   private emitPlayerStatus(): void {
@@ -440,7 +495,7 @@ export class Train3DEngine {
     }
     this.audio.start();
     this.flashlightOn = !this.flashlightOn;
-    this.audio.playDetentSnap();
+    this.audio.playFlashlightClick(this.flashlightOn);
     this.emitPlayerStatus();
   }
 
@@ -610,8 +665,10 @@ export class Train3DEngine {
       this.exterior.setStarboardOccluded(false);
       this.stationAnimElapsed = 0;
       this.stationDoorSlide = 0;
+      this.wasOnPlatform = false;
       this.audio.setStationMode(false);
       this.audio.setTrainHalted(false);
+      this.resetBlackoutState();
       this.creature = createInitialCreatureState('car_01');
       this.pendingSounds.length = 0;
       this.unlockedCouplingsCache = {};
@@ -1132,6 +1189,7 @@ export class Train3DEngine {
     }
 
     // Silence engine ambient WebAudio while the horror video plays so the audio-visual hard cut stays crisp
+    this.resetBlackoutState();
     this.wasMutedBeforeCutscene = this.audio.getMuted();
     if (!this.wasMutedBeforeCutscene) {
       this.audio.setMuted(true);
@@ -1139,6 +1197,56 @@ export class Train3DEngine {
 
     // Car 4 sleeper assets stay 100% loaded in background; mount opaque fixed full-viewport video immediately
     this.callbacks.onVestibuleCutsceneStart('car4_sleeper_lunge');
+  }
+
+  /**
+   * Dedicated 2nd train-exit horror event handler.
+   * Plays strictly when the player attempts to exit the train onto the station platform a 2nd time,
+   * guarded by persistent run-scoped flag `eventPlayed_second_station_exit`.
+   * On video end, seals the side door shut and places the player back inside the train to continue playing.
+   */
+  public onSecondStationExitAttempted(): void {
+    const carId = this.state.currentNodeId;
+    if (
+      (carId !== 'car_02' && carId !== 'car_03') ||
+      this.state.flags.eventPlayed_second_station_exit ||
+      this.activeVestibuleCutscene ||
+      this.transition.active ||
+      !this.callbacks.onVestibuleCutsceneStart
+    ) {
+      return;
+    }
+
+    this.state = gameReducer(this.state, {
+      type: 'MARK_TRANSITION_PLAYED',
+      flagKey: 'eventPlayed_second_station_exit',
+    });
+    this.callbacks.onStateChange(this.state);
+    this.callbacks.onSecondStationExit?.();
+
+    this.activeVestibuleCutscene = {
+      id: 'second_station_exit',
+      mode: 'in_car_event',
+      fromCar: carId,
+      toCar: carId,
+    };
+    this.keys.clear();
+    this.isDragging = false;
+    this.currentSpeed = 0;
+    this.audio.stopCar2Gramophone(false);
+    this.resetBlackoutState();
+
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+
+    // Silence engine WebAudio while the horror video plays so the door-slam hard cut stays crisp
+    this.wasMutedBeforeCutscene = this.audio.getMuted();
+    if (!this.wasMutedBeforeCutscene) {
+      this.audio.setMuted(true);
+    }
+
+    this.callbacks.onVestibuleCutsceneStart('second_station_exit');
   }
 
   /**
@@ -1184,6 +1292,7 @@ export class Train3DEngine {
     }
 
     this.audio.stopCar2Gramophone(false);
+    this.resetBlackoutState();
     this.activeVestibuleCutscene = { id, mode: 'car_swap', fromCar, toCar };
     this.keys.clear();
     this.isDragging = false;
@@ -1268,13 +1377,37 @@ export class Train3DEngine {
       this.preloadNextCarTimer = null;
     }
 
-    // In-car horror event (Car 4 sleeper corridor): keep Car 4 mounted, restore controls & render immediately
+    // In-car horror events (Car 4 sleeper corridor / 2nd train exit): keep car mounted, restore controls & render immediately
     if (mode === 'in_car_event') {
       if (id === 'car4_sleeper_lunge') {
         this.state = gameReducer(this.state, {
           type: 'MARK_TRANSITION_PLAYED',
           flagKey: 'eventPlayed_car4_sleeper_lunge',
         });
+      } else if (id === 'second_station_exit') {
+        this.state = gameReducer(this.state, {
+          type: 'MARK_TRANSITION_PLAYED',
+          flagKey: 'eventPlayed_second_station_exit',
+        });
+        this.state = gameReducer(this.state, {
+          type: 'SET_STATION_PHASE',
+          phase: 'closed',
+        });
+        // Seal the station side door immediately and place the player safely back inside the train carriage
+        this.stationDoorSlide = 0;
+        this.stationAnimElapsed = 0;
+        this.stationLayer.group.visible = false;
+        if (this.builtCar.stationSideDoorPanel) {
+          this.builtCar.stationSideDoorPanel.position.x = 11.2;
+        }
+        this.exterior.setStarboardOccluded(false);
+        this.audio.setStationMode(false);
+        this.wasOnPlatform = false;
+        this.playerX = 11.1;
+        this.playerZ = 0.0;
+        this.yaw = Math.PI;
+        this.pitch = -0.02;
+        this.emitCaption('[The side doors slammed shut — you are locked back inside the train]', true);
       }
       if (!this.wasMutedBeforeCutscene) {
         this.audio.setMuted(false);
@@ -1284,7 +1417,7 @@ export class Train3DEngine {
       this.isDragging = false;
       this.currentSpeed = 0;
 
-      // Render Car 4 corridor synchronously before React removes the opaque overlay
+      // Render interior frame synchronously before React removes the opaque overlay
       this.camera.position.set(this.playerX, this.cameraHeight, this.playerZ);
       this.camera.rotation.set(this.pitch, this.yaw, 0);
       this.renderer.render(this.scene, this.camera);
@@ -1347,6 +1480,7 @@ export class Train3DEngine {
     // Cleanly close additive station platform branch if departing Car 2 or Car 3
     this.stationLayer.group.visible = false;
     this.stationDoorSlide = 0;
+    this.wasOnPlatform = false;
 
     // Mount destination car and position player inside rear entry vestibule facing forward (Car 4 corridor sits at z = 1.15)
     nextCar.group.visible = true;
@@ -2229,39 +2363,49 @@ export class Train3DEngine {
     this.captionCooldown = Math.max(0, this.captionCooldown - dt);
     this.payphoneRingCooldown = Math.max(0, this.payphoneRingCooldown - dt);
 
-    // Station Platform pre-touch telephone ringing + Note 04 ("Don't Exit the Second time?") payoff!
+    // Station Platform pre-touch telephone ringing + 2nd train-exit horror cutscene trigger!
     const onPlatformNow = lane === 'station_platform';
+    const stationDoorOpen =
+      this.state.station.phase === 'active' &&
+      (this.state.currentNodeId === 'car_02' || this.state.currentNodeId === 'car_03');
+    const steppingThroughExitDoorway =
+      stationDoorOpen &&
+      !this.wasOnPlatform &&
+      this.playerZ > chassis.halfWidth - 0.1 &&
+      this.playerX >= 10.5 &&
+      this.playerX <= 11.9;
+
+    if (
+      (steppingThroughExitDoorway || (onPlatformNow && !this.wasOnPlatform)) &&
+      this.state.stationExitCount >= 1 &&
+      !this.state.flags.eventPlayed_second_station_exit &&
+      !this.activeVestibuleCutscene
+    ) {
+      // Strictly on the 2nd attempt to exit the train: play the station door-slam horror video, then seal player back inside!
+      this.dispatch({ type: 'RECORD_STATION_EXIT_STEP' });
+      this.onSecondStationExitAttempted();
+      return;
+    }
+
     if (onPlatformNow && !this.wasOnPlatform) {
       this.wasOnPlatform = true;
       this.dispatch({ type: 'RECORD_STATION_EXIT_STEP' });
       this.audio.playPayphoneRing();
       this.payphoneRingCooldown = 8.5;
-      if (this.state.stationExitCount >= 2) {
-        this.forcedThreeFlickerTimer = 3.2;
-        this.emitCaption("[Don't Exit the Second time? — the station lights pulse three times]", true);
-        this.pendingSounds.push({
-          carId: this.state.currentNodeId,
-          x: 11.2,
-          z: 0.8,
-          loudness: 88,
-          kind: 'door',
-          tick: this.state.tick,
-        });
-      } else {
-        this.emitCaption('[The platform payphone begins ringing out in the fog]', true);
-      }
-    } else if (!onPlatformNow && this.wasOnPlatform) {
+      this.emitCaption('[The platform payphone begins ringing out in the fog]', true);
+    } else if (this.wasOnPlatform && (this.playerZ < chassis.halfWidth - 0.45 || !stationDoorOpen)) {
+      // Hysteresis: only mark the player as returned inside once they step clearly back inside the carriage (or door closes)
       this.wasOnPlatform = false;
     } else if (onPlatformNow && !this.state.unknownCallerHeard && this.payphoneRingCooldown <= 0) {
       this.audio.playPayphoneRing();
       this.payphoneRingCooldown = 9.5;
     }
 
-    // Subtle Car 4 environmental detail: on revisit or elevated proximity, one closed sleeper door quietly slides slightly ajar on its own
+    // Subtle Car 4 environmental detail: on revisit, one closed sleeper door quietly slides slightly ajar on its own
     if (
       this.state.currentNodeId === 'car_04' &&
       !this.state.ajarCabinDoorId &&
-      ((this.state.visitCounts.car_04 ?? 0) >= 2 || this.state.entityProximity >= 0.56)
+      (this.state.visitCounts.car_04 ?? 0) >= 2
     ) {
       const candidate: CabinId | null = !this.state.car4.cabinDoors.cabin_03
         ? 'cabin_03'
@@ -2274,96 +2418,121 @@ export class Train3DEngine {
       }
     }
 
-    // Step Persistent 9-State Creature AI (with active Flashlight blinding cone from Note 01!)
-    const activeFlashlight =
-      this.flashlightOn && this.state.inventory.includes('flashlight');
-    const creatureStep = stepCreatureAI(this.creature, this.pendingSounds, {
-      dt,
-      tick: this.state.tick,
-      playerCarId: this.state.currentNodeId,
-      playerX: this.playerX,
-      playerZ: this.playerZ,
-      playerHidden: this.isHidden,
-      playerCrouching: manualCrouch || lane === 'crawlspace' || lane === 'under_berth',
-      playerInStation: onPlatformNow,
-      unlockedCouplings: this.unlockedCouplingsCache,
-      car4CabinDoors: this.state.car4.cabinDoors,
-      car3SteamOccluding: this.state.car3.valvesBledCount >= 2,
-      trainHalted:
-        this.state.trainHalted ||
-        (inCar5 && this.cabSnapshot.currentSpeed <= STOP_SPEED_EPSILON),
-      playerFlashlightOn: activeFlashlight,
-      playerLookDirX: -Math.sin(this.yaw),
-      playerLookDirZ: -Math.cos(this.yaw),
-    });
-    this.creature = creatureStep.state;
-    const creatureEvents = creatureStep.events;
-    this.pendingSounds.length = 0;
+    // =========================================================================
+    // HYBRID 60-SECOND 3-FLICKER -> 10-SECOND BLACKOUT & UNSEEN DARK PRESENCE
+    // (3D entity erased: horror lives in darkness, flashlight beam, and binaural dark sounds!)
+    // =========================================================================
+    this.blackoutRumbleTimer = Math.max(0, this.blackoutRumbleTimer - dt);
+    this.blackoutReactiveCooldown = Math.max(0, this.blackoutReactiveCooldown - dt);
+    this.flashlightMicroFlicker = Math.max(0, this.flashlightMicroFlicker - dt);
 
-    if (creatureEvents.flashDisrupted) {
-      this.audio.playFlashlightDisrupt();
-      this.flickerBurstTimer = 1.6;
-      this.emitCaption('[Your flashlight blinds it — its form fractures and recoils into the dark]', true);
-    }
+    const BLACKOUT_INTERVAL_SEC = 60.0;
+    const BLACKOUT_WARNING_SEC = 2.3;
+    const BLACKOUT_DURATION_SEC = 10.0;
+    const BLACKOUT_RECOVER_SEC = 1.45;
+    const PASSING_STEPS = [1.55, 2.75, 3.9, 5.0, 6.15, 7.35, 8.55];
 
-    if (creatureEvents.footstepEmitted) {
-      this.audio.playCreatureFootstep(
-        creatureEvents.footstepDistanceM,
-        creatureEvents.footstepCrossCar,
-      );
-      if (creatureEvents.footstepCrossCar && creatureEvents.footstepDistanceM < 22) {
-        this.emitCaption('[Distant footsteps pace the adjoining carriage]');
-      } else if (!creatureEvents.footstepCrossCar && creatureEvents.footstepDistanceM < 11) {
-        this.emitCaption('[Heavy footsteps echo down the corridor]');
-      }
-    }
+    if (!this.transition.active && !this.activeVestibuleCutscene && !this.state.trainHalted) {
+      this.blackoutTimer += dt;
 
-    if (creatureEvents.doorKnockCarId) {
-      this.audio.playDoorKnock(creatureEvents.doorKnockCarId !== this.state.currentNodeId);
-      this.emitCaption('[A dull metallic knock strikes a sealed bulkhead door]', true);
-    }
+      if (this.blackoutPhase === 'lit') {
+        if (this.blackoutTimer >= BLACKOUT_INTERVAL_SEC) {
+          this.triggerBlackoutCycle();
+        }
+      } else if (this.blackoutPhase === 'flicker_warning') {
+        // Strictly 3 distinct warning flickers + relay snaps before losing power
+        if (this.blackoutTimer >= 0.15 && this.blackoutFlickerStage < 1) {
+          this.blackoutFlickerStage = 1;
+          this.audio.playLightFlickerTick(0.85);
+        } else if (this.blackoutTimer >= 0.85 && this.blackoutFlickerStage < 2) {
+          this.blackoutFlickerStage = 2;
+          this.audio.playLightFlickerTick(0.95);
+        } else if (this.blackoutTimer >= 1.56 && this.blackoutFlickerStage < 3) {
+          this.blackoutFlickerStage = 3;
+          this.audio.playLightFlickerTick(1.0);
+        }
+        if (this.blackoutTimer >= BLACKOUT_WARNING_SEC) {
+          this.blackoutPhase = 'blackout';
+          this.blackoutTimer = 0;
+          this.blackoutRumbleTimer = 1.85;
+          this.blackoutStepCursor = 0;
+          this.blackoutBreathPlayed = false;
+          this.blackoutReactiveCooldown = 1.8;
+          this.audio.playPowerLossRumble();
+          this.audio.setBlackoutMode(true);
+          this.emitPlayerStatus();
+        }
+      } else if (this.blackoutPhase === 'blackout') {
+        // Slow, deliberate stereo-panned phantom footsteps walking past the player in pitch darkness
+        if (
+          this.blackoutStepCursor < PASSING_STEPS.length &&
+          this.blackoutTimer >= PASSING_STEPS[this.blackoutStepCursor]
+        ) {
+          const progress = this.blackoutStepCursor / Math.max(1, PASSING_STEPS.length - 1);
+          const pan = (progress * 1.84 - 0.92) * this.blackoutPassDir;
+          const closeness = 1.0 - Math.abs(progress - 0.5) * 1.65;
+          this.audio.playBlackoutPassingStep(pan, Math.max(0.15, closeness));
+          // When unseen footsteps pass right beside the player, briefly jitter the flashlight beam!
+          if (closeness > 0.72) {
+            this.flashlightMicroFlicker = 0.28;
+          }
+          this.blackoutStepCursor += 1;
+        }
 
-    if (creatureEvents.alertCue !== 'none') {
-      this.audio.playCreatureCue(creatureEvents.alertCue);
-      if (creatureEvents.alertCue === 'spot') {
-        this.emitCaption('[Something noticed you down the aisle]', true);
-      } else if (creatureEvents.alertCue === 'windup') {
-        this.emitCaption('[Sharp lunge — break line of sight or blind it with [F]!]', true);
-      } else if (creatureEvents.alertCue === 'retreat' && !creatureEvents.flashDisrupted) {
-        this.emitCaption('[The footsteps pull back into the dark]', true);
-      }
-    }
+        // Intimate close-ear cold breath / cloth brush right as the unseen walker passes beside you
+        if (!this.blackoutBreathPlayed && this.blackoutTimer >= 5.35) {
+          this.blackoutBreathPlayed = true;
+          this.audio.playDarkCreakOrBrush(this.blackoutPassDir * 0.42, 'breath');
+        }
 
-    if (creatureEvents.playerStruck) {
-      this.composure = Math.max(0, this.composure - 50);
-      this.flickerBurstTimer = 2.1;
-      this.emitCaption('[Struck in the dark — composure shaken]', true);
-      if (this.composure <= 0) {
-        this.isDowned = true;
-        if (!this.state.paused) {
-          this.state = gameReducer(this.state, { type: 'TOGGLE_PAUSE' });
-          this.callbacks.onStateChange(this.state);
+        // Reactive psychological creaks/knocks when the player moves or clicks things in the dark
+        const playerActiveInDark =
+          this.currentSpeed > 0.35 || this.pendingSounds.length > 0;
+        if (
+          playerActiveInDark &&
+          this.blackoutTimer > 1.2 &&
+          this.blackoutTimer < 9.1 &&
+          this.blackoutReactiveCooldown <= 0
+        ) {
+          const reactivePan = ((this.state.tick % 5) - 2) * 0.42;
+          const kind = this.pendingSounds.length > 0 ? 'knock' : 'creak';
+          this.audio.playDarkCreakOrBrush(reactivePan, kind);
+          this.blackoutReactiveCooldown = 2.6;
+        }
+
+        if (this.blackoutTimer >= BLACKOUT_DURATION_SEC) {
+          this.blackoutPhase = 'recovering';
+          this.blackoutTimer = 0;
+          this.audio.playPowerRestoreSurge();
+          this.audio.setBlackoutMode(false);
+          this.emitPlayerStatus();
+        }
+      } else if (this.blackoutPhase === 'recovering') {
+        if (this.blackoutTimer >= BLACKOUT_RECOVER_SEC) {
+          this.blackoutPhase = 'lit';
+          this.blackoutTimer = 0;
         }
       }
-      this.emitPlayerStatus();
-    } else if (
-      !this.isDowned &&
-      this.composure < 100 &&
-      this.creature.aiState !== 'HUNTING' &&
-      this.creature.aiState !== 'ATTACKING'
-    ) {
-      this.composure = Math.min(100, this.composure + dt * 3.5);
     }
+
+    // Keep dormant creature state untouched (3D entity erased) & clear pending interaction cues
+    this.creature.aiState = 'DORMANT';
+    this.creature.derivedProximity = this.blackoutPhase === 'blackout' ? 0.68 : 0.14;
+    this.pendingSounds.length = 0;
+    this.composure = 100;
+    this.isDowned = false;
 
     // Periodic non-blocking atmospheric PA / psychological cue hook (never runs in render loop)
     this.atmosphereTimer -= dt;
     if (this.atmosphereTimer <= 0) {
       this.atmosphereTimer = 28.0;
-      this.audio.playIntercomChime();
+      if (this.blackoutPhase === 'lit') {
+        this.audio.playIntercomChime();
+      }
       this.callbacks.onAtmosphereRequest?.({
         carId: this.state.currentNodeId,
-        creatureState: this.creature.aiState,
-        creatureCarId: this.creature.carId,
+        creatureState: 'DORMANT',
+        creatureCarId: this.state.currentNodeId,
         proximity: this.state.entityProximity,
         inventoryCount: this.state.inventory.length,
         playerHidden: this.isHidden,
@@ -2395,8 +2564,13 @@ export class Train3DEngine {
     });
 
     this.audio.setEntityProximity(this.state.entityProximity);
-    this.audio.setSensoryStrip(this.state.sensoryStripLevel);
-    this.creatureVisual.sync(this.creature, this.state.currentNodeId, dt, this.simTime);
+    this.audio.setSensoryStrip(
+      this.blackoutPhase === 'blackout'
+        ? 0.85
+        : this.blackoutPhase === 'flicker_warning'
+          ? 0.42
+          : this.state.sensoryStripLevel * 0.45,
+    );
     this.updateVisualAnimations(dt);
   }
 
@@ -2857,90 +3031,136 @@ export class Train3DEngine {
     const isCar5 = this.builtCar.carId === 'car_05';
     const dimmerScale = 1.0;
 
-    // NOTE 02 RECURRING DIEGETIC 1 / 2 / 3 FLICKER WARNING SYSTEM (no on-screen monster indicator needed):
-    // 1 flicker = normal electrical instability · 2 flickers = approaching · 3 flickers = close & dangerous!
-    const prox = this.state.entityProximity;
-    const warningCount =
-      this.forcedThreeFlickerTimer > 0 || prox >= 0.65
-        ? 3
-        : prox >= 0.35
-          ? 2
-          : 1;
-    const warningCycleSec = this.forcedThreeFlickerTimer > 0 ? 1.85 : 8.2;
-    const warnPhase = t % warningCycleSec;
-    let countedFlickerFactor = 1.0;
-    let countedDipNow = false;
-    for (let k = 0; k < warningCount; k++) {
-      const start = 0.25 + k * 0.3;
-      if (warnPhase >= start && warnPhase <= start + 0.14) {
-        countedFlickerFactor = warningCount === 3 ? 0.08 : warningCount === 2 ? 0.22 : 0.42;
-        countedDipNow = true;
-        break;
+    // HYBRID 60s 3-FLICKER -> 10s PITCH-BLACK BLACKOUT LIGHTING ENVELOPE
+    let targetPowerScale = 1.0;
+    if (this.blackoutPhase === 'flicker_warning') {
+      const bt = this.blackoutTimer;
+      const inDip1 = bt >= 0.15 && bt <= 0.34;
+      const inDip2 = bt >= 0.85 && bt <= 1.05;
+      const inDip3 = bt >= 1.56 && bt <= 1.88;
+      if (inDip1 || inDip2) {
+        targetPowerScale = 0.08;
+      } else if (inDip3) {
+        targetPowerScale = 0.03;
+      } else {
+        targetPowerScale = 0.92;
       }
+    } else if (this.blackoutPhase === 'blackout') {
+      targetPowerScale = 0.0;
+    } else if (this.blackoutPhase === 'recovering') {
+      const rp = Math.min(1, this.blackoutTimer / 1.45);
+      // Realistic fluorescent/filament warm-up stutter as power comes back on
+      const surgeFlicker =
+        rp < 0.22
+          ? 0.45
+          : rp < 0.34
+            ? 0.08
+            : rp < 0.55
+              ? 0.78
+              : 0.85 + 0.15 * rp;
+      targetPowerScale = surgeFlicker;
     }
-    if (countedDipNow && !this.countedFlickerWasDip) {
-      this.audio.playLightFlickerTick(warningCount === 3 ? 0.98 : warningCount === 2 ? 0.72 : 0.48);
-    }
-    this.countedFlickerWasDip = countedDipNow;
 
-    // Vestibule sections, Car 4 sleeper corridor & Car 5 subway fluorescent LEDs exhibit atmospheric horror flicker!
+    const lerpRate = targetPowerScale < this.blackoutLightScale ? 22.0 : 12.0;
+    this.blackoutLightScale +=
+      (targetPowerScale - this.blackoutLightScale) * Math.min(1, lerpRate * dt);
+    const pwr = Math.max(0, Math.min(1, this.blackoutLightScale));
+    const darkFactor = 1.0 - pwr; // 0 when lit, 1 when pitch black
+
+    // Keep subtle electrical micro-instability when lit, then plunge cleanly to 0 during blackout
     const burstBoost = this.flickerBurstTimer > 0 ? 0.35 : 0;
-    const vestibuleBias = Math.min(1.25, 0.78 + strip * 0.45 + burstBoost);
-    const rearVestibuleFlicker = computeHorrorFlicker(t, 0.4, vestibuleBias) * countedFlickerFactor;
-    const frontVestibuleFlicker = computeHorrorFlicker(t, 3.65, vestibuleBias) * countedFlickerFactor;
-    const subwayFluorescentFlicker = computeHorrorFlicker(t, 2.35, 0.56 + strip * 0.25 + burstBoost) * countedFlickerFactor;
+    const vestibuleBias = Math.min(1.15, 0.55 + strip * 0.32 + burstBoost);
+    const rearVestibuleFlicker = computeHorrorFlicker(t, 0.4, vestibuleBias) * pwr;
+    const frontVestibuleFlicker = computeHorrorFlicker(t, 3.65, vestibuleBias) * pwr;
+    const subwayFluorescentFlicker =
+      computeHorrorFlicker(t, 2.35, 0.48 + strip * 0.2 + burstBoost) * pwr;
     const corridorFlicker =
       (isCar4
-        ? computeHorrorFlicker(t, 1.9, Math.min(1.2, 0.72 + strip * 0.4 + burstBoost))
+        ? computeHorrorFlicker(t, 1.9, Math.min(1.0, 0.52 + strip * 0.28 + burstBoost))
         : isCar5
           ? subwayFluorescentFlicker
-          : strip > 0.35 || this.flickerBurstTimer > 0
-            ? 1.0 - Math.pow(Math.sin(t * 19.0) * 0.5 + 0.5, 6) * (0.24 * strip + burstBoost * 0.65)
-            : 1.0) * countedFlickerFactor;
+          : 1.0) * pwr;
 
-    this._tmpColor.copy(this.baseCabinColor).lerp(this.desatColdColor, isCar5 ? strip * 0.25 : strip * 0.78);
-    // In Car 5, keep broad fill lights near zero so narrow overhead fluorescent spots light the corridor while side alcoves plunge into deep darkness!
+    this._tmpColor
+      .copy(this.baseCabinColor)
+      .lerp(this.desatColdColor, isCar5 ? strip * 0.2 : strip * 0.42);
     const baseCabinIntensity = isCar5
-      ? 0.22 * (1 - strip * 0.25)
-      : 2.55 * (1 - strip * 0.66) * dimmerScale;
+      ? 0.24 * pwr
+      : 2.55 * (1 - strip * 0.38) * dimmerScale * pwr;
     this.cabinLightA.color.copy(this._tmpColor);
     this.cabinLightB.color.copy(this._tmpColor);
     this.cabinLightC.color.copy(this._tmpColor);
-    this.cabinLightA.intensity = baseCabinIntensity * (isCar4 || isCar5 ? 0.96 * countedFlickerFactor : corridorFlicker);
-    this.cabinLightB.intensity = baseCabinIntensity * corridorFlicker;
-    this.cabinLightC.intensity = baseCabinIntensity * (isCar4 || isCar5 ? computeHorrorFlicker(t, 5.1, isCar5 ? 0.48 : 0.65 + strip * 0.35) * countedFlickerFactor : corridorFlicker);
+    this.cabinLightA.intensity = baseCabinIntensity * (isCar4 || isCar5 ? 0.96 : 1.0);
+    this.cabinLightB.intensity = baseCabinIntensity * (pwr > 0.01 ? corridorFlicker / Math.max(0.01, pwr) : 0);
+    this.cabinLightC.intensity =
+      baseCabinIntensity *
+      (isCar4 || isCar5
+        ? computeHorrorFlicker(t, 5.1, isCar5 ? 0.42 : 0.5)
+        : 1.0);
 
     this.vestibuleLightRear.color.copy(this._tmpColor);
     this.vestibuleLightFront.color.copy(this._tmpColor);
-    this.vestibuleLightRear.intensity = (isCar5 ? 0.55 : 2.05) * (1 - strip * 0.42) * rearVestibuleFlicker * dimmerScale;
-    // Keep Car 5's dark conductor cab room (X > 9.2) genuinely dark — zero front ceiling fill light!
+    this.vestibuleLightRear.intensity = (isCar5 ? 0.55 : 2.05) * rearVestibuleFlicker * dimmerScale;
     this.vestibuleLightFront.intensity = isCar5
       ? 0
-      : 2.05 * (1 - strip * 0.48) * frontVestibuleFlicker * dimmerScale;
+      : 2.05 * frontVestibuleFlicker * dimmerScale;
 
     if (isCar5) {
-      // Subtle dim amber/crimson backlit glow over the physical 3D conductor gauges & levers inside the dark cab
-      this.accentSpotLight.intensity = (0.95 + Math.sin(t * 3.1) * 0.12) * this.cabSnapshot.cabDimmer;
+      this.accentSpotLight.intensity =
+        (0.95 + Math.sin(t * 3.1) * 0.12) * this.cabSnapshot.cabDimmer * Math.max(0.08, pwr);
     }
-    this.hemiLight.intensity = (isCar5 ? 0.13 : 0.95) * (1 - strip * (isCar5 ? 0.22 : 0.52));
-    this.dirLight.intensity = isCar5 ? 0.05 : this.baseDirIntensity * (1 - strip * 0.45);
-    this.scene.environmentIntensity = (isCar5 ? 0.14 : 0.56) * (1 - strip * (isCar5 ? 0.2 : 0.5));
+
+    // Plunge ambient & hemisphere light to true pitch-dark horror levels during the 10-second blackout!
+    const litHemi = isCar5 ? 0.14 : 0.92;
+    const litDir = isCar5 ? 0.05 : this.baseDirIntensity;
+    const litEnv = isCar5 ? 0.14 : 0.54;
+    this.hemiLight.intensity = 0.016 + (litHemi - 0.016) * pwr;
+    this.dirLight.intensity = 0.006 + (litDir - 0.006) * pwr;
+    this.scene.environmentIntensity = 0.012 + (litEnv - 0.012) * pwr;
+
+    // Tighten dark atmospheric fog slightly during blackout so far ends of the car vanish into ink
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = 0.021 + darkFactor * 0.048;
+    }
+
+    // NATURAL EXTERIOR WINDOW LIGHT POOLS: standing next to a window gives faint moonlight/snowlight in the dark!
+    const activeSpec = CAR_NODES[this.state.currentNodeId];
+    const windowTintHex =
+      activeSpec.biome === 'winter_snow'
+        ? 0x9ec0e0
+        : activeSpec.biome === 'autumn_fog'
+          ? 0x7a8a98
+          : activeSpec.biome === 'midnight_pine'
+            ? 0x6284b5
+            : activeSpec.biome === 'void_beacons'
+              ? 0x567194
+              : 0x6d8eb5;
+    const windowSpillX = THREE.MathUtils.clamp(this.playerX, -9.1, 9.1);
+    const windowNaturalIntensity =
+      darkFactor * (activeSpec.biome === 'winter_snow' ? 0.72 : 0.56);
+    this.windowMoonLeft.color.setHex(windowTintHex);
+    this.windowMoonRight.color.setHex(windowTintHex);
+    this.windowMoonLeft.position.set(windowSpillX, 1.48, -2.02);
+    this.windowMoonRight.position.set(windowSpillX, 1.48, 2.02);
+    this.windowMoonLeft.intensity = windowNaturalIntensity;
+    this.windowMoonRight.intensity = windowNaturalIntensity;
 
     for (const mat of this.builtCar.ceilingLightMats) {
       mat.emissive.copy(this._tmpColor);
-      mat.emissiveIntensity = (isCar5 ? 1.85 : 1.25 * (1 - strip * 0.72)) * (isCar5 ? (0.94 + corridorFlicker * 0.06) * countedFlickerFactor : corridorFlicker) * dimmerScale;
+      mat.emissiveIntensity =
+        (isCar5 ? 1.85 : 1.25) * corridorFlicker * dimmerScale;
     }
 
     // Drive individual vestibule globes, bellows cage bulbs, adjacent-car lamps, and Car 4 bedside lamps
     this.builtCar.flickerLightMats.forEach((mat, idx) => {
-      const fVal = computeHorrorFlicker(t, idx * 1.37 + 0.5, isCar5 ? 0.68 : vestibuleBias);
-      mat.emissiveIntensity = (isCar5 ? 1.9 : 1.65 * (1 - strip * 0.42)) * fVal * dimmerScale;
+      const fVal = computeHorrorFlicker(t, idx * 1.37 + 0.5, isCar5 ? 0.58 : vestibuleBias);
+      mat.emissiveIntensity = (isCar5 ? 1.9 : 1.65) * fVal * pwr * dimmerScale;
     });
 
     // CAR 5 SECTIONED SPARKING FLUORESCENTS & DIEGETIC NEON ALCOVE NUMERALS ("10" LEFT / "5" RIGHT)
     if (isCar5 && this.builtCar.car5HorrorRig) {
       const rig = this.builtCar.car5HorrorRig;
-      const cabDim = this.cabSnapshot.cabDimmer;
+      const cabDim = this.cabSnapshot.cabDimmer * pwr;
       rig.sparkCooldown = Math.max(0, rig.sparkCooldown - dt);
 
       for (let i = 0; i < rig.sections.length; i++) {
@@ -2948,22 +3168,20 @@ export class Train3DEngine {
         const secFlicker = computeHorrorFlicker(
           t,
           sec.phaseOffset,
-          sec.canSpark ? 0.96 + strip * 0.22 : 0.55 + strip * 0.22,
+          sec.canSpark ? 0.85 : 0.45,
         );
         sec.tubeMat.emissiveIntensity = 2.65 * secFlicker * cabDim;
         if (sec.spotLight) {
-          // Narrow-beam center corridor pool drops off steeply before the recessed side alcoves
           sec.spotLight.intensity = 5.6 * secFlicker * cabDim;
         }
 
-        const arcingNow = sec.canSpark && secFlicker < 0.28;
+        const arcingNow = pwr > 0.25 && sec.canSpark && secFlicker < 0.28;
         if (arcingNow && !sec.wasArcing && rig.sparkCooldown <= 0) {
           rig.sparkCooldown = 1.25;
           rig.sparkLight.position.copy(sec.sparkOrigin);
           rig.sparkLight.intensity = 8.5;
           this.audio.playLightFlickerTick(0.95);
 
-          // Spawn deterministic burst of incandescent electrical sparks from failing ballast
           let spawned = 0;
           for (let s = 0; s < rig.sparks.length && spawned < 12; s++) {
             const sp = rig.sparks[s];
@@ -2986,12 +3204,10 @@ export class Train3DEngine {
         sec.wasArcing = arcingNow;
       }
 
-      // Decay electric arc flash light
       if (rig.sparkLight.intensity > 0.01) {
         rig.sparkLight.intensity = Math.max(0, rig.sparkLight.intensity - dt * 32.0);
       }
 
-      // Step active falling 3D electrical sparks (zero allocations)
       for (let s = 0; s < rig.sparks.length; s++) {
         const sp = rig.sparks[s];
         if (sp.life <= 0) continue;
@@ -3014,47 +3230,20 @@ export class Train3DEngine {
         sp.mesh.scale.setScalar(0.35 + frac * 0.95);
       }
 
-      // Subtle authentic neon ballast hum on left ("10") & right ("5") darkened alcove numerals
-      const neonLeftPulse = 0.94 + Math.sin(t * 24.0) * 0.04 + (Math.sin(t * 4.3) > 0.96 ? -0.18 : 0);
-      const neonRightPulse = 0.94 + Math.cos(t * 21.5) * 0.04 + (Math.cos(t * 3.7) > 0.96 ? -0.16 : 0);
+      const neonLeftPulse = (0.94 + Math.sin(t * 24.0) * 0.04) * Math.max(0.06, pwr);
+      const neonRightPulse = (0.94 + Math.cos(t * 21.5) * 0.04) * Math.max(0.06, pwr);
       rig.neonLeftMat.emissiveIntensity = 3.1 * neonLeftPulse;
       rig.neonRightMat.emissiveIntensity = 3.1 * neonRightPulse;
       rig.neonLeftLight.intensity = 1.65 * neonLeftPulse;
       rig.neonRightLight.intensity = 1.65 * neonRightPulse;
     }
 
-    // Subtle acoustic electric ballast tick when a sharp flicker blackout happens near the player (vestibules, Car 4 corridor, or Car 5 subway)
-    this.flickerTickCooldown = Math.max(0, this.flickerTickCooldown - dt);
-    const nearRearVestibule = this.playerX < -8.2;
-    const nearFrontVestibule = !isCar5 && this.playerX > 8.2;
-    const activeLocalFlicker = nearRearVestibule
-      ? rearVestibuleFlicker
-      : nearFrontVestibule
-        ? frontVestibuleFlicker
-        : isCar4 || isCar5
-          ? corridorFlicker
-          : 1.0;
-    const isDippingNow = activeLocalFlicker < 0.34;
-    if (isDippingNow && !this.wasFlickerDipping && this.flickerTickCooldown <= 0) {
-      this.audio.playLightFlickerTick(0.65 + strip * 0.35);
-      this.flickerTickCooldown = 0.85;
-    }
-    this.wasFlickerDipping = isDippingNow;
-
-    // Adjacent-Car Bulkhead Window Silhouette: driven directly by real Creature AI presence in the adjoining car!
-    const activeSpec = CAR_NODES[this.state.currentNodeId];
-    this.builtCar.bellowsSilhouettes.forEach((sil, idx) => {
-      const targetAdjCar = idx === 0 ? activeSpec.prevNodeId : activeSpec.nextNodeId;
-      const creatureInAdjacent = Boolean(
-        targetAdjCar &&
-          this.creature.carId === targetAdjCar &&
-          this.creature.aiState !== 'DORMANT',
-      );
-      const flickerGate = idx === 0 ? rearVestibuleFlicker : frontVestibuleFlicker;
-      sil.visible = creatureInAdjacent && flickerGate > 0.26;
+    // 3D entity erased: keep adjacent-car shadowy mannequin silhouettes hidden permanently
+    this.builtCar.bellowsSilhouettes.forEach((sil) => {
+      sil.visible = false;
     });
 
-    // Train sway + Car 5 procedural gimbal roll & periodic rail-joint jolts (respects Reduce Motion accessibility!)
+    // Train sway + Power-Loss Camera Rumble Shake + Car 5 gimbal roll (respects Reduce Motion accessibility!)
     const motionMult = this.preferences.reduceMotion ? 0.14 : 1.0;
     const swayScale = this.exteriorSpeedMult * motionMult;
     const railSwayZ = Math.sin(this.simTime * 2.15) * 0.008 * swayScale;
@@ -3067,33 +3256,85 @@ export class Train3DEngine {
     const bobY =
       this.currentSpeed > 0.25 ? Math.sin(this.bobPhase) * 0.024 * motionMult : 0;
 
+    // Subtle mechanical power-loss shudder rumble when the train loses electricity
+    const rumbleStrength =
+      this.blackoutRumbleTimer > 0
+        ? Math.min(1, this.blackoutRumbleTimer / 1.85) * motionMult
+        : 0;
+    const rumbleY = Math.sin(t * 43.0) * 0.011 * rumbleStrength;
+    const rumbleZ = Math.cos(t * 37.0) * 0.009 * rumbleStrength;
+    const rumbleRoll = Math.sin(t * 29.0) * 0.0075 * rumbleStrength;
+
     const cabJoltY = isCar5 ? this.cabSnapshot.railJoltY * motionMult : 0;
     const cabJoltPitch = isCar5 ? this.cabSnapshot.railJoltPitch * motionMult : 0;
     const cabGimbalRoll = isCar5 ? this.cabSnapshot.gimbalRollRad * motionMult : 0;
 
     this.camera.position.set(
       this.playerX,
-      this.cameraHeight + bobY + cabJoltY,
-      this.playerZ + railSwayZ,
+      this.cameraHeight + bobY + cabJoltY + rumbleY,
+      this.playerZ + railSwayZ + rumbleZ,
     );
     this.camera.rotation.set(
       this.pitch + cabJoltPitch,
       this.yaw,
-      railRoll + bellowsRoll + cabGimbalRoll,
+      railRoll + bellowsRoll + cabGimbalRoll + rumbleRoll,
     );
 
-    // Sync player handheld flashlight beam (zero allocations)
-    const beamActive =
-      this.flashlightOn && this.state.inventory.includes('flashlight') && !this.isDowned;
-    this.flashlight.intensity = beamActive ? 4.4 : 0;
+    // Sync first-person 3D handheld flashlight viewmodel + high-contrast horror beam (zero allocations)
+    const hasFlashlight = this.state.inventory.includes('flashlight');
+    const beamActive = this.flashlightOn && hasFlashlight;
+    const microStutter =
+      this.flashlightMicroFlicker > 0
+        ? Math.sin(t * 68.0) > 0.1
+          ? 0.22
+          : 1.0
+        : 1.0;
+
+    // Punchy horror flashlight during pitch-black power outages; balanced warm beam when lights are on
+    const targetFlashIntensity = beamActive
+      ? (3.8 + darkFactor * 4.9) * microStutter
+      : 0;
+    this.flashlight.intensity = targetFlashIntensity;
+    this.handFlashlight.group.visible = beamActive;
+
     if (beamActive) {
       this.camera.getWorldDirection(this._camFwd);
-      this.flashlight.position.copy(this.camera.position);
-      this.flashlight.position.y -= 0.12;
+      this._camRight.crossVectors(this._camFwd, this.camera.up).normalize();
+      this._camUp.crossVectors(this._camRight, this._camFwd).normalize();
+
+      // Subtle organic hand breathing + walk sway in lower-right viewport grip
+      const breathX = Math.sin(t * 1.45) * 0.004 * motionMult;
+      const breathY = Math.cos(t * 2.1) * 0.0045 * motionMult;
+      const walkSwayX =
+        this.currentSpeed > 0.25 ? Math.cos(this.bobPhase * 0.5) * 0.009 * motionMult : 0;
+      const walkSwayY =
+        this.currentSpeed > 0.25 ? Math.abs(Math.sin(this.bobPhase * 0.5)) * -0.008 * motionMult : 0;
+
+      this.handFlashlight.group.position
+        .copy(this.camera.position)
+        .addScaledVector(this._camRight, 0.21 + breathX + walkSwayX)
+        .addScaledVector(this._camUp, -0.19 + breathY + walkSwayY)
+        .addScaledVector(this._camFwd, 0.36);
+
       this._flashTargetPos
         .copy(this.camera.position)
-        .addScaledVector(this._camFwd, 6.5);
+        .addScaledVector(this._camFwd, 9.5);
+      this.handFlashlight.group.lookAt(this._flashTargetPos);
+      // Barrel + cone point along -Z, so rotate Y 180deg after lookAt (+Z)
+      this.handFlashlight.group.rotateY(Math.PI);
+
+      // Spotlight originates right at the flashlight bezel lens
+      this.flashlight.position
+        .copy(this.handFlashlight.group.position)
+        .addScaledVector(this._camFwd, 0.11);
       this.flashlightTarget.position.copy(this._flashTargetPos);
+
+      // Volumetric dust cone glows vividly in pitch-black darkness, subtly when lit
+      this.handFlashlight.beamConeMat.opacity =
+        (0.028 + darkFactor * 0.088) * microStutter;
+      this.handFlashlight.lensMat.color.setHex(
+        microStutter < 0.5 ? 0x998866 : 0xfff4d8,
+      );
     }
 
     if (this.state.activeDecisionId) {
@@ -3318,8 +3559,10 @@ export class Train3DEngine {
     window.removeEventListener('pointerup', this.onPointerUp);
     canvas.removeEventListener('dblclick', this.onDoubleClick);
 
-    this.scene.remove(this.creatureVisual.group);
-    this.creatureVisual.dispose();
+    this.scene.remove(this.windowMoonLeft);
+    this.scene.remove(this.windowMoonRight);
+    this.scene.remove(this.handFlashlight.group);
+    this.handFlashlight.dispose();
     this.scene.remove(this.flashlight);
     this.scene.remove(this.flashlightTarget);
 
